@@ -11,11 +11,15 @@ aux applications Flutter.
 
 ## Compte et données
 
-- Cette version est destinée à une seule personne : un seul compte est créé
-  automatiquement au démarrage depuis `ADMIN_PHONE` et `ADMIN_PASSWORD`.
+- Cette version est destinée à une seule personne : le compte est créé au
+  premier démarrage depuis `ADMIN_PHONE` et `ADMIN_PASSWORD`. Ces variables
+  initialisent le compte et ne remplacent pas les identifiants modifiés ensuite.
 - Il n'existe volontairement aucune page ni endpoint d'inscription publique.
 - La connexion utilise le numéro au format international (`+224...`) et le
   code PIN à 4 chiffres de l'application. Aucun SMS/OTP n'est envoyé.
+- Le numéro de connexion peut être modifié dans « Compte et synchronisation »
+  en fournissant le PIN actuel. Le nouveau numéro sert aux prochaines
+  connexions; les sessions déjà autorisées restent actives.
 - Chaque connexion crée une session d'appareil révocable. La page
   « Compte et synchronisation » affiche les appareils autorisés et permet de
   couper immédiatement la synchronisation d'un téléphone perdu.

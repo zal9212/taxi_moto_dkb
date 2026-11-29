@@ -13,6 +13,7 @@ class SyncScreen extends StatefulWidget {
 class _SyncScreenState extends State<SyncScreen> {
   final _server = TextEditingController();
   final _phoneNumber = TextEditingController();
+  final _phoneDuCompte = TextEditingController();
   final _pin = TextEditingController();
   final _deviceName = TextEditingController(text: 'Mon telephone');
   bool _connexion = false;
@@ -31,6 +32,7 @@ class _SyncScreenState extends State<SyncScreen> {
   void dispose() {
     _server.dispose();
     _phoneNumber.dispose();
+    _phoneDuCompte.dispose();
     _pin.dispose();
     _deviceName.dispose();
     super.dispose();
@@ -41,6 +43,7 @@ class _SyncScreenState extends State<SyncScreen> {
     _connecte = await SyncService.estConnecte();
     if (_connecte) {
       try {
+        _phoneDuCompte.text = await SyncService.numeroTelephoneCompte();
         _appareils = await SyncService.appareilsConnectes();
       } catch (e) {
         _erreurChargement = '$e';
@@ -67,6 +70,7 @@ class _SyncScreenState extends State<SyncScreen> {
     await _executer(() async {
       await SyncService.enregistrerServeur(_server.text);
       await SyncService.login(_phoneNumber.text, _pin.text, _deviceName.text);
+      _phoneDuCompte.text = _phoneNumber.text.trim();
       final restored = await SyncService.telechargerSnapshotSiDisponible();
       if (!restored) await SyncService.envoyerSnapshot(force: true);
       _appareils = await SyncService.appareilsConnectes();
@@ -74,6 +78,64 @@ class _SyncScreenState extends State<SyncScreen> {
       _erreurChargement = null;
       if (mounted) setState(() {});
     });
+  }
+
+  Future<void> _modifierNumeroTelephone() async {
+    final numeroController = TextEditingController(text: _phoneDuCompte.text);
+    final pinController = TextEditingController();
+    final confirmer = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Modifier le numéro de téléphone'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: numeroController,
+              keyboardType: TextInputType.phone,
+              maxLength: 16,
+              decoration: const InputDecoration(
+                labelText: 'Nouveau numéro international',
+                hintText: '+224600000000',
+              ),
+            ),
+            TextField(
+              controller: pinController,
+              obscureText: true,
+              keyboardType: TextInputType.number,
+              maxLength: 4,
+              decoration: const InputDecoration(labelText: 'PIN actuel'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Annuler'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Modifier'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmer == true && mounted) {
+      await _executer(() async {
+        _phoneDuCompte.text = await SyncService.changerNumeroTelephone(
+          numeroController.text,
+          pinController.text,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Numéro de téléphone mis à jour')),
+          );
+        }
+      });
+    }
+    numeroController.dispose();
+    pinController.dispose();
   }
 
   Future<void> _desactiverAppareil(Map<String, dynamic> appareil) async {
@@ -173,6 +235,19 @@ class _SyncScreenState extends State<SyncScreen> {
               child: const Text('Se connecter'),
             ),
           ] else ...[
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.phone_android),
+                title: const Text('Numéro de connexion'),
+                subtitle: Text(_phoneDuCompte.text),
+                trailing: IconButton(
+                  tooltip: 'Modifier le numéro',
+                  onPressed: _connexion ? null : _modifierNumeroTelephone,
+                  icon: const Icon(Icons.edit_outlined),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
             const Text('Appareils autorises',
                 style: TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),

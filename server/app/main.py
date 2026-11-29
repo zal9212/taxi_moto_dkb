@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings
 from redis.asyncio import Redis
 from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from .models import Account, Base, DeviceSession, Snapshot
@@ -100,6 +101,11 @@ class PinChangeRequest(BaseModel):
     pin: str
 
 
+class PhoneChangeRequest(BaseModel):
+    phone_number: str
+    pin: str = Field(min_length=4, max_length=4, pattern=r"^\d{4}$")
+
+
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
@@ -133,15 +139,17 @@ async def startup() -> None:
         raise RuntimeError("ADMIN_PASSWORD must be the 4-digit application PIN")
     async with SessionFactory() as db:
         phone = settings.admin_phone.strip()
-        existing = await db.scalar(select(Account).where(Account.phone_number == phone))
+        existing = await db.scalar(select(Account).order_by(Account.id).limit(1))
         if existing is None:
-            existing = await db.scalar(select(Account).where(Account.phone_number.is_(None)))
-            if existing is None:
-                existing = Account(phone_number=phone, password_hash=argon2.hash(settings.admin_password))
-                db.add(existing)
-            else:
-                existing.phone_number = phone
-                existing.password_hash = argon2.hash(settings.admin_password)
+            existing = Account(
+                phone_number=phone,
+                password_hash=argon2.hash(settings.admin_password),
+            )
+            db.add(existing)
+            await db.commit()
+        elif existing.phone_number is None:
+            existing.phone_number = phone
+            existing.password_hash = argon2.hash(settings.admin_password)
             await db.commit()
     async with engine.begin() as connection:
         await connection.execute(text(
@@ -158,6 +166,54 @@ async def shutdown() -> None:
 @app.get("/health")
 async def health() -> dict:
     return {"status": "ok"}
+
+
+@app.get("/account")
+async def get_account(
+    device: DeviceSession = Depends(current_device_session),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    account = await db.get(Account, device.account_id)
+    if account is None:
+        raise HTTPException(status_code=401, detail="Account not found")
+    return {"phone_number": account.phone_number}
+
+
+@app.post("/auth/phone")
+async def change_phone(
+    request: PhoneChangeRequest,
+    device: DeviceSession = Depends(current_device_session),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    phone = request.phone_number.strip()
+    if (
+        not phone.startswith("+")
+        or not phone[1:].isdigit()
+        or len(phone) < 9
+        or len(phone) > 16
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Enter a valid international phone number",
+        )
+
+    account = await db.get(Account, device.account_id)
+    if account is None:
+        raise HTTPException(status_code=401, detail="Account not found")
+    if not argon2.verify(request.pin, account.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid PIN")
+
+    existing = await db.scalar(select(Account).where(Account.phone_number == phone))
+    if existing is not None and existing.id != account.id:
+        raise HTTPException(status_code=409, detail="Phone number is already in use")
+
+    account.phone_number = phone
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Phone number is already in use")
+    return {"phone_number": phone}
 
 
 @app.post("/sync/snapshot")

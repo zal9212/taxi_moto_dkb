@@ -127,6 +127,36 @@ class SyncService {
         .toList();
   }
 
+  static Future<String> numeroTelephoneCompte() async {
+    final baseUrl = await obtenirServeur();
+    if (baseUrl == null) throw Exception('Configurez l\'adresse du serveur');
+    final response = await http.get(Uri.parse('$baseUrl/account'),
+        headers: await _headers());
+    final body = _decode(response);
+    if (response.statusCode >= 400) {
+      throw Exception(
+          body['detail']?.toString() ?? 'Impossible de charger le compte');
+    }
+    return body['phone_number'] as String;
+  }
+
+  static Future<String> changerNumeroTelephone(
+      String phoneNumber, String pin) async {
+    final baseUrl = await obtenirServeur();
+    if (baseUrl == null) throw Exception('Configurez l\'adresse du serveur');
+    final response = await http.post(
+      Uri.parse('$baseUrl/auth/phone'),
+      headers: await _headers(),
+      body: jsonEncode({'phone_number': phoneNumber.trim(), 'pin': pin}),
+    );
+    final body = _decode(response);
+    if (response.statusCode >= 400) {
+      throw Exception(
+          body['detail']?.toString() ?? 'Echec de la mise a jour du numero');
+    }
+    return body['phone_number'] as String;
+  }
+
   static Future<void> desactiverAppareil(String sessionId) async {
     final baseUrl = await obtenirServeur();
     if (baseUrl == null) throw Exception('Configurez l\'adresse du serveur');
