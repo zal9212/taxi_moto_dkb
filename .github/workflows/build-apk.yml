@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Le secret est remonte en variable d'environnement de JOB (et non de
     # step) car le contexte "secrets" n'est pas autorise directement dans un
     # "if:" d'etape — seul le contexte "env" au niveau job l'est. Voir le
