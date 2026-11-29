@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_native_splash/flutter_native_splash.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -6,6 +8,7 @@ import 'core/theme.dart';
 import 'services/auth_service.dart';
 import 'services/database_service.dart';
 import 'services/notification_service.dart';
+import 'services/sync_service.dart';
 import 'screens/lock_screen.dart';
 
 /// Cle globale de navigation : permet de reverrouiller l'app depuis
@@ -49,30 +52,56 @@ class MotoTaxiApp extends StatefulWidget {
 
 class _MotoTaxiAppState extends State<MotoTaxiApp> with WidgetsBindingObserver {
   bool _etaitEnArrierePlan = false;
+  Timer? _synchronisationPeriodique;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _demarrerSynchronisationAutomatique();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _synchronisationPeriodique?.cancel();
     super.dispose();
+  }
+
+  void _demarrerSynchronisationAutomatique() {
+    _synchronisationPeriodique = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) {
+        if (mounted) {
+          SyncService.synchroniserMaintenant()
+              .catchError((Object error, StackTrace stackTrace) {
+            debugPrint('Synchronisation en attente : $error');
+          });
+        }
+      },
+    );
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) async {
     if (state == AppLifecycleState.paused) {
       _etaitEnArrierePlan = true;
+      SyncService.synchroniserMaintenant()
+          .catchError((Object error, StackTrace stackTrace) {
+        debugPrint('Synchronisation en attente : $error');
+      });
       return;
     }
     if (state == AppLifecycleState.resumed && _etaitEnArrierePlan) {
       _etaitEnArrierePlan = false;
+      SyncService.synchroniserMaintenant()
+          .catchError((Object error, StackTrace stackTrace) {
+        debugPrint('Synchronisation en attente : $error');
+      });
       if (await AuthService.pinConfigure()) {
         navigatorKey.currentState?.push(
-          MaterialPageRoute(builder: (_) => const LockScreen(estReverrouillage: true)),
+          MaterialPageRoute(
+              builder: (_) => const LockScreen(estReverrouillage: true)),
         );
       }
     }

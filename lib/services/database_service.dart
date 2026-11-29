@@ -145,6 +145,7 @@ class DatabaseService {
     await _creerTablePaiements(db);
     await _creerTableMontantsMoto(db);
     await _creerIndex(db);
+    await _creerSuiviSynchronisation(db);
   }
 
   /// Index des recherches faites a chaque ecran (par moto, par entite, par
@@ -152,17 +153,24 @@ class DatabaseService {
   /// ralentissait a mesure que l'historique grandissait. Seulement sur les
   /// tables presentes (anciennes bases partielles).
   Future<void> _creerIndex(Database db) async {
-    final tables =
-        (await db.rawQuery("SELECT name FROM sqlite_master WHERE type = 'table'")).map((t) => t['name']).toSet();
+    final tables = (await db
+            .rawQuery("SELECT name FROM sqlite_master WHERE type = 'table'"))
+        .map((t) => t['name'])
+        .toSet();
     const index = {
-      'versements': 'idx_versements_moto ON versements (moto_id, date_echeance)',
+      'versements':
+          'idx_versements_moto ON versements (moto_id, date_echeance)',
       'paiements': 'idx_paiements_moto ON paiements (moto_id, date)',
       'depenses': 'idx_depenses_moto ON depenses (moto_id)',
       'dettes': 'idx_dettes_lien ON dettes (lien_type, lien_id)',
-      'dette_remboursements': 'idx_remboursements_dette ON dette_remboursements (dette_id)',
-      'categorie_entites': 'idx_entites_categorie ON categorie_entites (categorie_id)',
-      'categorie_transactions': 'idx_transactions_entite ON categorie_transactions (entite_id)',
-      'categorie_gerants': 'idx_gerants_entite ON categorie_gerants (entite_id)',
+      'dette_remboursements':
+          'idx_remboursements_dette ON dette_remboursements (dette_id)',
+      'categorie_entites':
+          'idx_entites_categorie ON categorie_entites (categorie_id)',
+      'categorie_transactions':
+          'idx_transactions_entite ON categorie_transactions (entite_id)',
+      'categorie_gerants':
+          'idx_gerants_entite ON categorie_gerants (entite_id)',
     };
     for (final i in index.entries) {
       if (!tables.contains(i.key)) continue;
@@ -203,7 +211,8 @@ class DatabaseService {
         date TEXT NOT NULL
       )
     ''');
-    await db.execute('CREATE INDEX idx_paiements_versement ON paiements (versement_id)');
+    await db.execute(
+        'CREATE INDEX idx_paiements_versement ON paiements (versement_id)');
   }
 
   /// Liste des devises proposees dans les menus (Reglages, categories,
@@ -247,7 +256,8 @@ class DatabaseService {
     if (oldVersion < 3) {
       // v3 : systeme generique de "categories d'activite" (ex: Boutiques),
       // a cote de Motos qui reste inchange. Purement additif.
-      await db.execute('ALTER TABLE parametres ADD COLUMN categorie_active_id INTEGER');
+      await db.execute(
+          'ALTER TABLE parametres ADD COLUMN categorie_active_id INTEGER');
       await _creerTablesCategoriesActivite(db);
     }
 
@@ -270,8 +280,10 @@ class DatabaseService {
       // saisies sont normalisees ("fg " -> "FG") puis reprises dans la liste.
       await db.execute('ALTER TABLE versements ADD COLUMN dette_id INTEGER');
       await _creerTableDevises(db);
-      await db.execute('UPDATE parametres SET devise_symbole = UPPER(TRIM(devise_symbole))');
-      await db.execute('UPDATE categories_activite SET devise_symbole = UPPER(TRIM(devise_symbole))');
+      await db.execute(
+          'UPDATE parametres SET devise_symbole = UPPER(TRIM(devise_symbole))');
+      await db.execute(
+          'UPDATE categories_activite SET devise_symbole = UPPER(TRIM(devise_symbole))');
       await db.execute(
           'UPDATE dettes SET devise_symbole = UPPER(TRIM(devise_symbole)) WHERE devise_symbole IS NOT NULL');
       await db.execute('''
@@ -297,7 +309,8 @@ class DatabaseService {
     if (oldVersion < 8) {
       // v8 : comptes par personne (proprietaire + gerants) dans une entite.
       // Les operations existantes restent au proprietaire (gerant_id null).
-      await db.execute('ALTER TABLE categorie_transactions ADD COLUMN gerant_id INTEGER');
+      await db.execute(
+          'ALTER TABLE categorie_transactions ADD COLUMN gerant_id INTEGER');
       await _creerTablesGerantsEtAudios(db);
     }
 
@@ -311,8 +324,10 @@ class DatabaseService {
       // v10 : une echeance "payee" sans montant (ancien import) compte comme
       // payee en entier dans le retard ; elle entre aussi dans le journal, sinon
       // le total encaisse et les statistiques l'oubliaient.
-      final tables =
-          (await db.rawQuery("SELECT name FROM sqlite_master WHERE type = 'table'")).map((t) => t['name']).toSet();
+      final tables = (await db
+              .rawQuery("SELECT name FROM sqlite_master WHERE type = 'table'"))
+          .map((t) => t['name'])
+          .toSet();
       if (tables.containsAll(['versements', 'paiements'])) {
         await db.execute(
           'INSERT INTO paiements (versement_id, moto_id, montant, date) '
@@ -327,11 +342,15 @@ class DatabaseService {
     if (oldVersion < 11) {
       // v11 : personne concernee par une dette de boutique (null =
       // proprietaire, comme toutes les dettes d'avant).
-      final tables =
-          (await db.rawQuery("SELECT name FROM sqlite_master WHERE type = 'table'")).map((t) => t['name']).toSet();
+      final tables = (await db
+              .rawQuery("SELECT name FROM sqlite_master WHERE type = 'table'"))
+          .map((t) => t['name'])
+          .toSet();
       // Une base tres ancienne recoit deja la colonne en creant la table plus haut.
       final colonnes = tables.contains('dettes')
-          ? (await db.rawQuery('PRAGMA table_info(dettes)')).map((c) => c['name']).toSet()
+          ? (await db.rawQuery('PRAGMA table_info(dettes)'))
+              .map((c) => c['name'])
+              .toSet()
           : <Object?>{};
       if (tables.contains('dettes') && !colonnes.contains('gerant_id')) {
         await db.execute('ALTER TABLE dettes ADD COLUMN gerant_id INTEGER');
@@ -342,6 +361,110 @@ class DatabaseService {
       // v12 : index des recherches courantes (vitesse, aucune donnee changee).
       await _creerIndex(db);
     }
+
+    if (oldVersion < 13) {
+      await _creerSuiviSynchronisation(db, baseExistante: true);
+    }
+  }
+
+  Future<void> _creerSuiviSynchronisation(Database db,
+      {bool baseExistante = false}) async {
+    final metadataExistait = (await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sync_metadata'",
+    ))
+        .isNotEmpty;
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sync_metadata (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        revision INTEGER NOT NULL DEFAULT 0,
+        dirty INTEGER NOT NULL DEFAULT 0,
+        last_changed_at TEXT
+      )
+    ''');
+    await db.insert(
+      'sync_metadata',
+      {'id': 1, 'revision': 0, 'dirty': baseExistante ? 1 : 0},
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+    if (baseExistante && !metadataExistait) {
+      await db.execute(
+        "UPDATE sync_metadata SET last_changed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 1",
+      );
+    }
+
+    final tables = (await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table'",
+    ))
+        .map((row) => row['name'] as String)
+        .toSet();
+    const tablesSynchronisees = [
+      'motos',
+      'versements',
+      'categories_depenses',
+      'depenses',
+      'parametres',
+      'montants_moto',
+      'paiements',
+      'devises',
+      'categories_activite',
+      'categorie_champs',
+      'categorie_entites',
+      'categorie_entite_valeurs',
+      'categorie_transactions',
+      'categorie_transaction_audios',
+      'categorie_gerants',
+      'categorie_transaction_valeurs',
+      'dettes',
+      'dette_remboursements',
+    ];
+    for (final table in tablesSynchronisees.where(tables.contains)) {
+      for (final operation in ['INSERT', 'UPDATE', 'DELETE']) {
+        await db.execute('''
+          CREATE TRIGGER IF NOT EXISTS sync_${table}_${operation.toLowerCase()}
+          AFTER $operation ON $table
+          BEGIN
+            UPDATE sync_metadata
+            SET revision = revision + 1,
+                dirty = 1,
+                last_changed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE id = 1;
+          END
+        ''');
+      }
+    }
+  }
+
+  Future<({bool dirty, int revision, DateTime? lastChangedAt})>
+      etatSynchronisation() async {
+    final db = await database;
+    final rows = await db.query('sync_metadata', where: 'id = 1', limit: 1);
+    if (rows.isEmpty) return (dirty: false, revision: 0, lastChangedAt: null);
+    final row = rows.single;
+    return (
+      dirty: row['dirty'] == 1,
+      revision: row['revision'] as int,
+      lastChangedAt: row['last_changed_at'] == null
+          ? null
+          : DateTime.parse(row['last_changed_at'] as String),
+    );
+  }
+
+  Future<void> marquerSynchronisationTerminee(int revision) async {
+    final db = await database;
+    await db.update(
+      'sync_metadata',
+      {'dirty': 0},
+      where: 'id = ? AND revision = ?',
+      whereArgs: [1, revision],
+    );
+  }
+
+  /// Cree une copie SQLite coherente sans fermer la base utilisee par les
+  /// ecrans. VACUUM INTO prend un snapshot transactionnel de la connexion.
+  Future<void> creerCopieSynchronisation(String cheminDestination) async {
+    final db = await database;
+    final cheminSql = cheminDestination.replaceAll("'", "''");
+    await db.execute("VACUUM INTO '$cheminSql'");
   }
 
   /// Gerants d'une entite et notes vocales des operations (crees dans
@@ -491,7 +614,8 @@ class DatabaseService {
     final avant = moto.id == null ? null : await obtenirMoto(moto.id!);
     // Mise en pause : une echeance dont le jour est deja arrive est une
     // semaine travaillee - elle reste due (pas une semaine de pause).
-    if (avant?.statut == AppConstants.motoActive && moto.statut != AppConstants.motoActive) {
+    if (avant?.statut == AppConstants.motoActive &&
+        moto.statut != AppConstants.motoActive) {
       final aujourdHui = ScheduleService.aujourdHui();
       await db.update(
         'versements',
@@ -500,11 +624,13 @@ class DatabaseService {
         whereArgs: [
           moto.id,
           AppConstants.versementEnAttente,
-          DateTime(aujourdHui.year, aujourdHui.month, aujourdHui.day + 1).toIso8601String(),
+          DateTime(aujourdHui.year, aujourdHui.month, aujourdHui.day + 1)
+              .toIso8601String(),
         ],
       );
     }
-    return db.update('motos', moto.toMap(), where: 'id = ?', whereArgs: [moto.id]);
+    return db
+        .update('motos', moto.toMap(), where: 'id = ?', whereArgs: [moto.id]);
   }
 
   /// Supprime definitivement une moto ainsi que tout son historique
@@ -599,7 +725,11 @@ class DatabaseService {
     final maps = await db.query(
       'versements',
       where: 'moto_id = ? AND date_echeance >= ? AND date_echeance < ?',
-      whereArgs: [motoId, debut.toIso8601String(), DateTime(debut.year, debut.month, debut.day + 1).toIso8601String()],
+      whereArgs: [
+        motoId,
+        debut.toIso8601String(),
+        DateTime(debut.year, debut.month, debut.day + 1).toIso8601String()
+      ],
       limit: 1,
     );
     return maps.isEmpty ? null : Versement.fromMap(maps.first);
@@ -613,7 +743,9 @@ class DatabaseService {
   /// comptee a la fois en retard et dans Dettes. Retourne true si reliee.
   Future<bool> lierVersementADette(int versementId, int? detteId) async {
     final db = await database;
-    final v = Versement.fromMap((await db.query('versements', where: 'id = ?', whereArgs: [versementId])).first);
+    final v = Versement.fromMap((await db
+            .query('versements', where: 'id = ?', whereArgs: [versementId]))
+        .first);
     final moto = await obtenirMoto(v.motoId);
     int? id;
     if (moto != null) {
@@ -634,10 +766,12 @@ class DatabaseService {
       );
       if (candidates.isNotEmpty) {
         id = candidates.first['id'] as int;
-        await db.update('dettes', {'lien_type': AppConstants.detteLienMoto, 'lien_id': v.motoId},
+        await db.update('dettes',
+            {'lien_type': AppConstants.detteLienMoto, 'lien_id': v.motoId},
             where: 'id = ?', whereArgs: [id]);
       } else if (detteId != null) {
-        return lierVersementADette(versementId, null); // ID d'un autre telephone : on cherche la sienne
+        return lierVersementADette(versementId,
+            null); // ID d'un autre telephone : on cherche la sienne
       }
     }
     await db.update(
@@ -654,7 +788,8 @@ class DatabaseService {
   /// Remboursements de chaque dette nee d'une echeance (id de l'echeance ->
   /// sommes recues, avec leur date) : a garder avant un import qui remplace
   /// les dettes.
-  Future<Map<int, List<({double montant, String date})>>> remboursementsDesEcheances() async {
+  Future<Map<int, List<({double montant, String date})>>>
+      remboursementsDesEcheances() async {
     final db = await database;
     final lignes = await db.rawQuery(
       'SELECT v.id AS versement_id, r.montant, r.date FROM versements v '
@@ -662,22 +797,26 @@ class DatabaseService {
     );
     final resultat = <int, List<({double montant, String date})>>{};
     for (final l in lignes) {
-      resultat
-          .putIfAbsent(l['versement_id'] as int, () => [])
-          .add((montant: (l['montant'] as num).toDouble(), date: l['date'] as String));
+      resultat.putIfAbsent(l['versement_id'] as int, () => []).add((
+        montant: (l['montant'] as num).toDouble(),
+        date: l['date'] as String
+      ));
     }
     return resultat;
   }
 
   /// Une echeance qui ne retrouve pas sa dette apres un import : les sommes
   /// deja recues sur cette dette deviennent ses paiements, a leur date.
-  Future<void> rendreRemboursementsAEcheance(int versementId, List<({double montant, String date})> argent) =>
+  Future<void> rendreRemboursementsAEcheance(
+          int versementId, List<({double montant, String date})> argent) =>
       _enFile(() async {
         final db = await database;
-        final maps = await db.query('versements', where: 'id = ?', whereArgs: [versementId]);
+        final maps = await db
+            .query('versements', where: 'id = ?', whereArgs: [versementId]);
         if (maps.isEmpty) return;
         final v = Versement.fromMap(maps.first);
-        await db.transaction((txn) => _rendreEcheanceDue(txn, v, argent: argent));
+        await db
+            .transaction((txn) => _rendreEcheanceDue(txn, v, argent: argent));
         await _normaliser(v.motoId);
       });
 
@@ -685,15 +824,21 @@ class DatabaseService {
   /// montant viennent de l'echeance et ne se modifient pas a la main.
   Future<bool> detteVientDUneEcheance(int detteId) async {
     final db = await database;
-    return (await db.query('versements', columns: ['id'], where: 'dette_id = ?', whereArgs: [detteId], limit: 1))
+    return (await db.query('versements',
+            columns: ['id'],
+            where: 'dette_id = ?',
+            whereArgs: [detteId],
+            limit: 1))
         .isNotEmpty;
   }
 
   /// Journal des paiements d'une moto : chaque somme recue, a sa date, avec
   /// son echeance (export Excel).
-  Future<List<({int versementId, double montant, DateTime date})>> journalPaiements(int motoId) async {
+  Future<List<({int versementId, double montant, DateTime date})>>
+      journalPaiements(int motoId) async {
     final db = await database;
-    final lignes = await db.query('paiements', where: 'moto_id = ?', whereArgs: [motoId], orderBy: 'date ASC, id ASC');
+    final lignes = await db.query('paiements',
+        where: 'moto_id = ?', whereArgs: [motoId], orderBy: 'date ASC, id ASC');
     return [
       for (final l in lignes)
         (
@@ -707,18 +852,25 @@ class DatabaseService {
   /// Remet le journal d'une echeance tel qu'il etait (import Excel) : chaque
   /// somme a sa vraie date. Refuse si le total ne fait pas le montant paye de
   /// l'echeance (le fichier se contredirait). Retourne true si remplace.
-  Future<bool> remplacerJournal(int versementId, List<({double montant, DateTime date})> sommes) async {
+  Future<bool> remplacerJournal(
+      int versementId, List<({double montant, DateTime date})> sommes) async {
     final db = await database;
     return db.transaction((txn) async {
-      final maps = await txn.query('versements', where: 'id = ?', whereArgs: [versementId]);
+      final maps = await txn
+          .query('versements', where: 'id = ?', whereArgs: [versementId]);
       if (maps.isEmpty) return false;
       final v = Versement.fromMap(maps.first);
       final total = sommes.fold<double>(0, (t, s) => t + s.montant);
       if (total != ScheduleService.montantPaye(v)) return false;
-      await txn.delete('paiements', where: 'versement_id = ?', whereArgs: [versementId]);
+      await txn.delete('paiements',
+          where: 'versement_id = ?', whereArgs: [versementId]);
       for (final s in sommes) {
-        await txn.insert('paiements',
-            {'versement_id': versementId, 'moto_id': v.motoId, 'montant': s.montant, 'date': s.date.toIso8601String()});
+        await txn.insert('paiements', {
+          'versement_id': versementId,
+          'moto_id': v.motoId,
+          'montant': s.montant,
+          'date': s.date.toIso8601String()
+        });
       }
       return true;
     });
@@ -727,7 +879,8 @@ class DatabaseService {
   /// Echeances passees en dette : id de l'echeance -> id de sa dette.
   Future<Map<int, int>> liensEcheancesDettes() async {
     final db = await database;
-    final lignes = await db.query('versements', columns: ['id', 'dette_id'], where: 'dette_id IS NOT NULL');
+    final lignes = await db.query('versements',
+        columns: ['id', 'dette_id'], where: 'dette_id IS NOT NULL');
     return {for (final l in lignes) l['id'] as int: l['dette_id'] as int};
   }
 
@@ -736,7 +889,8 @@ class DatabaseService {
   Future<int> modifierVersement(Versement v) async {
     final db = await database;
     return db.transaction((txn) async {
-      final lignes = await txn.update('versements', v.toMap(), where: 'id = ?', whereArgs: [v.id]);
+      final lignes = await txn
+          .update('versements', v.toMap(), where: 'id = ?', whereArgs: [v.id]);
       if (lignes > 0) await _reecrirePaiements(txn, v.id!, v);
       return lignes;
     });
@@ -744,8 +898,10 @@ class DatabaseService {
 
   /// Le journal de cette echeance = un seul paiement de son total, a sa date
   /// de validation (ou d'echeance), si elle est payee ; aucun sinon.
-  Future<void> _reecrirePaiements(DatabaseExecutor ex, int versementId, Versement v) async {
-    await ex.delete('paiements', where: 'versement_id = ?', whereArgs: [versementId]);
+  Future<void> _reecrirePaiements(
+      DatabaseExecutor ex, int versementId, Versement v) async {
+    await ex.delete('paiements',
+        where: 'versement_id = ?', whereArgs: [versementId]);
     final montant = v.montantPaye ?? 0;
     if (v.statut != AppConstants.versementPaye || montant == 0) return;
     await ex.insert('paiements', {
@@ -762,12 +918,15 @@ class DatabaseService {
   /// ete recu sur l'echeance — jamais d'argent efface. Plus que le reste :
   /// le surplus est une avance, deduite des echeances suivantes (voir
   /// [normaliser]).
-  Future<void> validerVersement(int versementId, {double? montantPaye}) => _enFile(() async {
+  Future<void> validerVersement(int versementId, {double? montantPaye}) =>
+      _enFile(() async {
         final db = await database;
-        final maps = await db.query('versements', where: 'id = ?', whereArgs: [versementId]);
+        final maps = await db
+            .query('versements', where: 'id = ?', whereArgs: [versementId]);
         if (maps.isEmpty) return;
         final v = Versement.fromMap(maps.first);
-        await _ajouterPaiement(versementId, montantPaye ?? ScheduleService.resteDu(v));
+        await _ajouterPaiement(
+            versementId, montantPaye ?? ScheduleService.resteDu(v));
         await _normaliser(v.motoId);
       });
 
@@ -775,17 +934,21 @@ class DatabaseService {
   /// complement) : une ligne datee dans le journal, et le total de
   /// l'echeance augmente. L'echeance passe en "payee" (partiellement si le
   /// total reste sous le montant prevu).
-  Future<void> ajouterPaiement(int versementId, double montant, {DateTime? date}) => _enFile(() async {
+  Future<void> ajouterPaiement(int versementId, double montant,
+          {DateTime? date}) =>
+      _enFile(() async {
         await _ajouterPaiement(versementId, montant, date: date);
         final v = await obtenirVersement(versementId);
         if (v != null) await _normaliser(v.motoId);
       });
 
-  Future<void> _ajouterPaiement(int versementId, double montant, {DateTime? date}) async {
+  Future<void> _ajouterPaiement(int versementId, double montant,
+      {DateTime? date}) async {
     final db = await database;
     final quand = date ?? DateTime.now();
     await db.transaction((txn) async {
-      final maps = await txn.query('versements', where: 'id = ?', whereArgs: [versementId]);
+      final maps = await txn
+          .query('versements', where: 'id = ?', whereArgs: [versementId]);
       if (maps.isEmpty) return;
       final v = Versement.fromMap(maps.first);
       await txn.insert('paiements', {
@@ -814,18 +977,23 @@ class DatabaseService {
   /// les autres sommes gardent leur date (statistiques par mois justes).
   /// A la hausse au-dela du montant prevu : le surplus va aux echeances
   /// suivantes (voir [normaliser]).
-  Future<void> modifierMontantPaye(int versementId, double nouveauMontant) => _enFile(() async {
+  Future<void> modifierMontantPaye(int versementId, double nouveauMontant) =>
+      _enFile(() async {
         final motoId = await _modifierMontantPaye(versementId, nouveauMontant);
         if (motoId != null) await _normaliser(motoId);
       });
 
-  Future<int?> _modifierMontantPaye(int versementId, double nouveauMontant) async {
+  Future<int?> _modifierMontantPaye(
+      int versementId, double nouveauMontant) async {
     final db = await database;
     return db.transaction((txn) async {
-      final maps = await txn.query('versements', where: 'id = ?', whereArgs: [versementId]);
+      final maps = await txn
+          .query('versements', where: 'id = ?', whereArgs: [versementId]);
       if (maps.isEmpty) return null;
       final v = Versement.fromMap(maps.first);
-      final dernier = (await txn.rawQuery('SELECT MAX(date) AS d FROM paiements WHERE versement_id = ?', [versementId]))
+      final dernier = (await txn.rawQuery(
+              'SELECT MAX(date) AS d FROM paiements WHERE versement_id = ?',
+              [versementId]))
           .first['d'] as String?;
       final ecart = nouveauMontant - ScheduleService.montantPaye(v);
       if (ecart > 0) {
@@ -833,12 +1001,14 @@ class DatabaseService {
           'versement_id': versementId,
           'moto_id': v.motoId,
           'montant': ecart,
-          'date': dernier ?? (v.dateValidation ?? v.dateEcheance).toIso8601String(),
+          'date':
+              dernier ?? (v.dateValidation ?? v.dateEcheance).toIso8601String(),
         });
       } else if (ecart < 0) {
         await _retirerArgent(txn, v, -ecart);
       }
-      await txn.update('versements', {'montant_paye': nouveauMontant}, where: 'id = ?', whereArgs: [versementId]);
+      await txn.update('versements', {'montant_paye': nouveauMontant},
+          where: 'id = ?', whereArgs: [versementId]);
       return v.motoId;
     });
   }
@@ -853,7 +1023,8 @@ class DatabaseService {
 
   Future<int?> _annulerValidation(int versementId) async {
     final db = await database;
-    final maps = await db.query('versements', where: 'id = ?', whereArgs: [versementId]);
+    final maps =
+        await db.query('versements', where: 'id = ?', whereArgs: [versementId]);
     if (maps.isEmpty) return null;
     final v = Versement.fromMap(maps.first);
     final nouveauStatut = v.dateEcheance.isBefore(ScheduleService.aujourdHui())
@@ -861,7 +1032,8 @@ class DatabaseService {
         : AppConstants.versementEnAttente;
     await db.transaction((txn) async {
       // Erreur de saisie : l'argent n'a jamais ete recu, il sort du journal.
-      await txn.delete('paiements', where: 'versement_id = ?', whereArgs: [versementId]);
+      await txn.delete('paiements',
+          where: 'versement_id = ?', whereArgs: [versementId]);
       await txn.update(
         'versements',
         {
@@ -912,17 +1084,21 @@ class DatabaseService {
 
   /// Prochaine periode a payer et ce qu'il en reste : la plus ancienne non
   /// soldee (meme regle que l'encaissement), partielle comprise.
-  Future<({DateTime date, String etat, double reste})?> prochainVersement(int motoId) async {
+  Future<({DateTime date, String etat, double reste})?> prochainVersement(
+      int motoId) async {
     final moto = await obtenirMoto(motoId);
     if (moto == null) return null;
     final periodes = ScheduleService.periodesAPayer(
-        existants: await listerVersementsParMoto(motoId), moto: moto, aujourdHui: ScheduleService.aujourdHui());
+        existants: await listerVersementsParMoto(motoId),
+        moto: moto,
+        aujourdHui: ScheduleService.aujourdHui());
     return periodes.firstOrNull;
   }
 
   /// Filtre commun du journal des paiements (moto, periode sur la date de
   /// chaque somme recue).
-  ({String where, List<Object?> args}) _filtrePaiements(int? motoId, DateTime? debut, DateTime? fin) {
+  ({String where, List<Object?> args}) _filtrePaiements(
+      int? motoId, DateTime? debut, DateTime? fin) {
     final conditions = <String>[
       if (motoId != null) 'moto_id = ?',
       if (debut != null) 'date >= ?',
@@ -941,7 +1117,8 @@ class DatabaseService {
   /// Paiements recus, du plus recent au plus ancien — l'activite recente de
   /// l'accueil (une echeance payee en deux fois apparait deux fois, a la
   /// date de chaque somme).
-  Future<List<({DateTime date, double montant, int motoId})>> listerPaiementsRecents({
+  Future<List<({DateTime date, double montant, int motoId})>>
+      listerPaiementsRecents({
     int? motoId,
     DateTime? debut,
     DateTime? fin,
@@ -966,11 +1143,13 @@ class DatabaseService {
   /// Caisse : versements payés + remboursements des dettes liées aux motos
   /// (voir [listerRemboursementsMotos]), avec filtres optionnels. Le retard
   /// du chauffeur ([compteMoto]) ne compte, lui, que les versements.
-  Future<double> totalEncaisse({int? motoId, DateTime? debut, DateTime? fin}) async =>
+  Future<double> totalEncaisse(
+          {int? motoId, DateTime? debut, DateTime? fin}) async =>
       await _totalVersementsPayes(motoId: motoId, debut: debut, fin: fin) +
       await totalRemboursementsMotos(motoId: motoId, debut: debut, fin: fin);
 
-  Future<double> _totalVersementsPayes({int? motoId, DateTime? debut, DateTime? fin}) async {
+  Future<double> _totalVersementsPayes(
+      {int? motoId, DateTime? debut, DateTime? fin}) async {
     final db = await database;
     final filtre = _filtrePaiements(motoId, debut, fin);
     final result = await db.rawQuery(
@@ -985,7 +1164,8 @@ class DatabaseService {
   Future<CompteMoto> compteMoto({required int motoId}) async {
     final moto = await obtenirMoto(motoId);
     if (moto == null) return (retard: 0.0, avance: 0.0);
-    return ScheduleService.compte(moto, await listerVersementsParMoto(motoId), ScheduleService.aujourdHui());
+    return ScheduleService.compte(moto, await listerVersementsParMoto(motoId),
+        ScheduleService.aujourdHui());
   }
 
   /// Compte de chaque moto : le retard global de l'accueil additionne les
@@ -1001,19 +1181,30 @@ class DatabaseService {
   /// prochaine periode a payer, total encaisse. Memes calculs que
   /// [compteMoto], [prochainVersement] et [totalEncaisse] (verifie par test),
   /// en 4 lectures pour toutes les motos au lieu d'environ 8 par moto.
-  Future<Map<int, ({CompteMoto compte, ({DateTime date, String etat, double reste})? prochain, double encaisse})>>
-      etatsMotos() async {
+  Future<
+      Map<
+          int,
+          ({
+            CompteMoto compte,
+            ({DateTime date, String etat, double reste})? prochain,
+            double encaisse
+          })>> etatsMotos() async {
     final db = await database;
     final motos = await listerMotos();
     final versements = <int, List<Versement>>{};
-    for (final l in await db.query('versements', orderBy: 'date_echeance DESC')) {
+    for (final l
+        in await db.query('versements', orderBy: 'date_echeance DESC')) {
       final v = Versement.fromMap(l);
       versements.putIfAbsent(v.motoId, () => []).add(v);
     }
-    Future<Map<int, double>> sommes(String sql, [List<Object?> args = const []]) async => {
-          for (final l in await db.rawQuery(sql, args)) l['moto'] as int: (l['total'] as num).toDouble(),
+    Future<Map<int, double>> sommes(String sql,
+            [List<Object?> args = const []]) async =>
+        {
+          for (final l in await db.rawQuery(sql, args))
+            l['moto'] as int: (l['total'] as num).toDouble(),
         };
-    final paiements = await sommes('SELECT moto_id AS moto, COALESCE(SUM(montant), 0) AS total FROM paiements GROUP BY moto_id');
+    final paiements = await sommes(
+        'SELECT moto_id AS moto, COALESCE(SUM(montant), 0) AS total FROM paiements GROUP BY moto_id');
     // Comme [totalRemboursementsMotos] : dettes liees a une moto encore existante.
     final remboursements = await sommes(
       'SELECT d.lien_id AS moto, COALESCE(SUM(r.montant), 0) AS total FROM dette_remboursements r '
@@ -1026,8 +1217,12 @@ class DatabaseService {
       for (final m in motos)
         if (m.id != null)
           m.id!: (
-            compte: ScheduleService.compte(m, versements[m.id] ?? const [], aujourdHui),
-            prochain: ScheduleService.periodesAPayer(existants: versements[m.id] ?? const [], moto: m, aujourdHui: aujourdHui)
+            compte: ScheduleService.compte(
+                m, versements[m.id] ?? const [], aujourdHui),
+            prochain: ScheduleService.periodesAPayer(
+                    existants: versements[m.id] ?? const [],
+                    moto: m,
+                    aujourdHui: aujourdHui)
                 .firstOrNull,
             encaisse: (paiements[m.id] ?? 0) + (remboursements[m.id] ?? 0),
           ),
@@ -1045,7 +1240,8 @@ class DatabaseService {
     int nombrePeriodes = 8,
   }) async {
     final maintenant = DateTime.now();
-    final aujourdHui = DateTime(maintenant.year, maintenant.month, maintenant.day);
+    final aujourdHui =
+        DateTime(maintenant.year, maintenant.month, maintenant.day);
 
     DateTime cleDe(DateTime d) {
       switch (periode) {
@@ -1091,15 +1287,18 @@ class DatabaseService {
     final totauxParCle = {for (final c in cles) c: 0.0};
     void ajouter(DateTime date, double montant) {
       final cle = cleDe(date);
-      if (totauxParCle.containsKey(cle)) totauxParCle[cle] = totauxParCle[cle]! + montant;
+      if (totauxParCle.containsKey(cle))
+        totauxParCle[cle] = totauxParCle[cle]! + montant;
     }
 
     // Chaque somme recue compte dans sa propre periode (journal des paiements).
-    for (final p in await listerPaiementsRecents(motoId: motoId, debut: debut, limite: 1000000)) {
+    for (final p in await listerPaiementsRecents(
+        motoId: motoId, debut: debut, limite: 1000000)) {
       ajouter(p.date, p.montant);
     }
     // Meme caisse que [totalEncaisse] : les remboursements de dettes liees.
-    for (final e in await listerRemboursementsMotos(motoId: motoId, debut: debut)) {
+    for (final e
+        in await listerRemboursementsMotos(motoId: motoId, debut: debut)) {
       ajouter(e.remboursement.date, e.remboursement.montant);
     }
 
@@ -1112,7 +1311,8 @@ class DatabaseService {
   /// de début, qui est la date du 1er versement, si c'est la toute
   /// première), y compris celles déjà passées qui deviennent des retards.
   /// Retourne le nombre d'échéances créées (pour programmer leurs rappels).
-  Future<int> assurerEcheances(Moto moto) => _enFile(() => _assurerEcheances(moto));
+  Future<int> assurerEcheances(Moto moto) =>
+      _enFile(() => _assurerEcheances(moto));
 
   /// File d'attente des opérations sur les échéances (génération,
   /// replanification, réactivation) : deux chargements d'écran simultanés
@@ -1125,15 +1325,19 @@ class DatabaseService {
     return resultat;
   }
 
-  Future<int> _assurerEcheances(Moto moto) async => (await _assurerEtLister(moto)).crees;
+  Future<int> _assurerEcheances(Moto moto) async =>
+      (await _assurerEtLister(moto)).crees;
 
   /// [_assurerEcheances], et les echeances de la moto a jour (pour les
   /// rappels, sans les relire).
-  Future<({int crees, List<Versement> versements, bool change})> _assurerEtLister(Moto moto) async {
-    if (moto.id == null) return (crees: 0, versements: <Versement>[], change: false);
+  Future<({int crees, List<Versement> versements, bool change})>
+      _assurerEtLister(Moto moto) async {
+    if (moto.id == null)
+      return (crees: 0, versements: <Versement>[], change: false);
     var existants = await listerVersementsParMoto(moto.id!); // tri date DESC
     // Une seule lecture quand le compte est deja en regle (presque toujours).
-    final normalise = _normalisationNecessaire(moto, existants.reversed.toList());
+    final normalise =
+        _normalisationNecessaire(moto, existants.reversed.toList());
     if (normalise) {
       await _normaliser(moto.id!);
       existants = await listerVersementsParMoto(moto.id!);
@@ -1151,14 +1355,21 @@ class DatabaseService {
       valeur: moto.frequenceValeur,
       aujourdHui: ScheduleService.aujourdHui(),
     );
-    if (dates.isEmpty) return (crees: 0, versements: existants, change: normalise);
+    if (dates.isEmpty)
+      return (crees: 0, versements: existants, change: normalise);
     await _insererVersements(await _nouvellesEcheances(moto, dates));
-    return (crees: dates.length, versements: await listerVersementsParMoto(moto.id!), change: true);
+    return (
+      crees: dates.length,
+      versements: await listerVersementsParMoto(moto.id!),
+      change: true
+    );
   }
 
   /// Complete les echeances d'une moto et retourne toutes ses echeances a
   /// jour, et si quelque chose a change (l'ecran se rafraichit alors).
-  Future<({List<Versement> versements, bool change})> assurerEcheancesEtLister(Moto moto) => _enFile(() async {
+  Future<({List<Versement> versements, bool change})> assurerEcheancesEtLister(
+          Moto moto) =>
+      _enFile(() async {
         final r = await _assurerEtLister(moto);
         return (versements: r.versements, change: r.change);
       });
@@ -1167,7 +1378,8 @@ class DatabaseService {
   /// fréquence ou jour) à ses échéances non payées — voir
   /// [ScheduleService.replanifier] pour les règles. Les versements déjà
   /// payés ne sont jamais touchés.
-  Future<void> replanifierEcheances(Moto moto, {required bool depuisDateDebut}) =>
+  Future<void> replanifierEcheances(Moto moto,
+          {required bool depuisDateDebut}) =>
       _enFile(() => _replanifierEcheances(moto, depuisDateDebut));
 
   Future<void> _replanifierEcheances(Moto moto, bool depuisDateDebut) async {
@@ -1178,7 +1390,8 @@ class DatabaseService {
       depuisDateDebut: depuisDateDebut,
       aujourdHui: ScheduleService.aujourdHui(),
     );
-    await _remplacerEcheances(plan.aSupprimer, await _nouvellesEcheances(moto, plan.aCreer));
+    await _remplacerEcheances(
+        plan.aSupprimer, await _nouvellesEcheances(moto, plan.aCreer));
     await _normaliser(moto.id!);
   }
 
@@ -1187,11 +1400,16 @@ class DatabaseService {
   Future<List<ChangementMontant>> listerChangementsMontant(int motoId) async =>
       _changementsMontant(await database, motoId);
 
-  Future<List<ChangementMontant>> _changementsMontant(DatabaseExecutor db, int motoId) async {
-    final lignes = await db.query('montants_moto', where: 'moto_id = ?', whereArgs: [motoId], orderBy: 'depuis ASC');
+  Future<List<ChangementMontant>> _changementsMontant(
+      DatabaseExecutor db, int motoId) async {
+    final lignes = await db.query('montants_moto',
+        where: 'moto_id = ?', whereArgs: [motoId], orderBy: 'depuis ASC');
     return [
       for (final l in lignes)
-        (depuis: DateTime.parse(l['depuis'] as String), montant: (l['montant'] as num).toDouble()),
+        (
+          depuis: DateTime.parse(l['depuis'] as String),
+          montant: (l['montant'] as num).toDouble()
+        ),
     ];
   }
 
@@ -1203,12 +1421,17 @@ class DatabaseService {
   /// periodes oubliees encaissees apres coup, prennent le montant en vigueur
   /// a leur date. Un changement au meme jour qu'un autre le remplace.
   /// Retourne le nombre d'echeances modifiees.
-  Future<int> changerMontant(int motoId, double montant, DateTime depuis) => _enFile(() async {
+  Future<int> changerMontant(int motoId, double montant, DateTime depuis) =>
+      _enFile(() async {
         final db = await database;
         final modifiees = await db.transaction((txn) async {
           await txn.insert(
             'montants_moto',
-            {'moto_id': motoId, 'depuis': ScheduleService.dateSeule(depuis).toIso8601String(), 'montant': montant},
+            {
+              'moto_id': motoId,
+              'depuis': ScheduleService.dateSeule(depuis).toIso8601String(),
+              'montant': montant
+            },
             conflictAlgorithm: ConflictAlgorithm.replace,
           );
           return _reappliquerMontant(txn, motoId, depuis);
@@ -1219,12 +1442,16 @@ class DatabaseService {
 
   /// Annule le changement de montant du jour [depuis] : sa periode reprend
   /// le montant d'avant (changement precedent, ou montant de depart).
-  Future<int> supprimerChangementMontant(int motoId, DateTime depuis) => _enFile(() async {
+  Future<int> supprimerChangementMontant(int motoId, DateTime depuis) =>
+      _enFile(() async {
         final db = await database;
         final modifiees = await db.transaction((txn) async {
           await txn.delete('montants_moto',
               where: 'moto_id = ? AND depuis = ?',
-              whereArgs: [motoId, ScheduleService.dateSeule(depuis).toIso8601String()]);
+              whereArgs: [
+                motoId,
+                ScheduleService.dateSeule(depuis).toIso8601String()
+              ]);
           return _reappliquerMontant(txn, motoId, depuis);
         });
         await _normaliser(motoId);
@@ -1233,14 +1460,20 @@ class DatabaseService {
 
   /// Remplace tout l'historique des montants d'une moto (import Excel), sans
   /// toucher aux echeances : elles arrivent avec leur propre montant.
-  Future<void> remplacerChangementsMontant(int motoId, List<ChangementMontant> changements) async {
+  Future<void> remplacerChangementsMontant(
+      int motoId, List<ChangementMontant> changements) async {
     final db = await database;
     await db.transaction((txn) async {
-      await txn.delete('montants_moto', where: 'moto_id = ?', whereArgs: [motoId]);
+      await txn
+          .delete('montants_moto', where: 'moto_id = ?', whereArgs: [motoId]);
       for (final c in changements) {
         await txn.insert(
           'montants_moto',
-          {'moto_id': motoId, 'depuis': ScheduleService.dateSeule(c.depuis).toIso8601String(), 'montant': c.montant},
+          {
+            'moto_id': motoId,
+            'depuis': ScheduleService.dateSeule(c.depuis).toIso8601String(),
+            'montant': c.montant
+          },
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }
@@ -1251,7 +1484,8 @@ class DatabaseService {
   /// qui commence ce jour-la et s'arrete au changement suivant. Une echeance
   /// passee en dette aussi : sa dette devient le nouveau montant moins ce qui
   /// avait ete paye sur l'echeance ; ses remboursements restent acquis.
-  Future<int> _reappliquerMontant(Transaction txn, int motoId, DateTime depuis) async {
+  Future<int> _reappliquerMontant(
+      Transaction txn, int motoId, DateTime depuis) async {
     final jour = ScheduleService.dateSeule(depuis).toIso8601String();
     final montant = (await txn.rawQuery(
       'SELECT COALESCE('
@@ -1266,7 +1500,8 @@ class DatabaseService {
       [motoId, jour],
     ))
         .first['depuis'] as String?;
-    final periode = 'moto_id = ? AND date_echeance >= ?${suivant != null ? ' AND date_echeance < ?' : ''}';
+    final periode =
+        'moto_id = ? AND date_echeance >= ?${suivant != null ? ' AND date_echeance < ?' : ''}';
     final argsPeriode = [motoId, jour, if (suivant != null) suivant];
     await txn.rawUpdate(
       'UPDATE dettes SET montant_initial = MAX(0, ? - COALESCE((SELECT v.montant_paye FROM versements v '
@@ -1291,7 +1526,8 @@ class DatabaseService {
   /// ne passe plus rien en retard) : ce sont elles qu'on retire, avec les
   /// echeances a venir, avant de repartir d'aujourd'hui. Les versements
   /// payes, les retards d'avant la pause et les dettes restent dus.
-  Future<void> redemarrerEcheancesApresReactivation(Moto moto) => _enFile(() => _redemarrerEcheances(moto));
+  Future<void> redemarrerEcheancesApresReactivation(Moto moto) =>
+      _enFile(() => _redemarrerEcheances(moto));
 
   Future<void> _redemarrerEcheances(Moto moto) async {
     if (moto.id == null) return;
@@ -1309,7 +1545,8 @@ class DatabaseService {
       valeur: moto.frequenceValeur,
       aujourdHui: aujourdHui,
     );
-    await _remplacerEcheances(existants.where(deLaPause).toList(), await _nouvellesEcheances(moto, dates));
+    await _remplacerEcheances(existants.where(deLaPause).toList(),
+        await _nouvellesEcheances(moto, dates));
     await _normaliser(moto.id!);
   }
 
@@ -1321,7 +1558,9 @@ class DatabaseService {
   /// au montant en vigueur. Chaque part est ecrite dans le journal des
   /// paiements, datee d'aujourd'hui, comme tout versement. Retourne la
   /// repartition (pour le recu).
-  Future<List<({DateTime date, double montant})>> encaisser(Moto moto, double montant, {Set<DateTime>? choisies}) =>
+  Future<List<({DateTime date, double montant})>> encaisser(
+          Moto moto, double montant,
+          {Set<DateTime>? choisies}) =>
       _enFile(() async {
         final existants = await listerVersementsParMoto(moto.id!);
         final changements = await listerChangementsMontant(moto.id!);
@@ -1331,10 +1570,15 @@ class DatabaseService {
         if (choisies != null && choisies.isNotEmpty) {
           final derniere = choisies.reduce((a, b) => a.isAfter(b) ? a : b);
           final sautees = ScheduleService.impayeesAvant(
-                  existants: existants, moto: moto, aujourdHui: aujourdHui, date: derniere)
-              .where((p) => !choisies.map(ScheduleService.dateSeule).contains(p.date));
+                  existants: existants,
+                  moto: moto,
+                  aujourdHui: aujourdHui,
+                  date: derniere)
+              .where((p) =>
+                  !choisies.map(ScheduleService.dateSeule).contains(p.date));
           if (sautees.isNotEmpty) {
-            throw ArgumentError('Payer d\'abord la periode du ${sautees.first.date} ou la passer en dette.');
+            throw ArgumentError(
+                'Payer d\'abord la periode du ${sautees.first.date} ou la passer en dette.');
           }
         }
         final affectations = ScheduleService.affecterVersement(
@@ -1349,10 +1593,12 @@ class DatabaseService {
         for (final a in affectations) {
           final existante = existants
               .where((v) =>
-                  ScheduleService.dateSeule(v.dateEcheance) == a.date && v.statut != AppConstants.versementEnDette)
+                  ScheduleService.dateSeule(v.dateEcheance) == a.date &&
+                  v.statut != AppConstants.versementEnDette)
               .firstOrNull;
           final id = existante?.id ??
-              await insererVersement(ScheduleService.nouvelleEcheance(moto, changements, a.date, aujourdHui));
+              await insererVersement(ScheduleService.nouvelleEcheance(
+                  moto, changements, a.date, aujourdHui));
           await _ajouterPaiement(id, a.montant, date: maintenant);
         }
         await _normaliser(moto.id!);
@@ -1363,7 +1609,8 @@ class DatabaseService {
   /// creee dans Dettes (ses remboursements iront dans la caisse de la moto)
   /// et l'echeance ne compte plus dans le retard. Retourne l'id de la dette.
   /// Deja en dette (ex : double appui) : retourne la dette existante.
-  Future<int> marquerEnDette(Versement echeance, Moto moto) => _enFile(() async {
+  Future<int> marquerEnDette(Versement echeance, Moto moto) =>
+      _enFile(() async {
         final detteId = await _marquerEnDette(echeance, moto);
         await _normaliser(moto.id!);
         return detteId;
@@ -1375,10 +1622,14 @@ class DatabaseService {
     final d = echeance.dateEcheance;
     final jour = formaterDate(d);
     return db.transaction((txn) async {
-      final v = Versement.fromMap((await txn.query('versements', where: 'id = ?', whereArgs: [echeance.id])).first);
-      if (v.statut == AppConstants.versementEnDette && v.detteId != null) return v.detteId!;
+      final v = Versement.fromMap((await txn
+              .query('versements', where: 'id = ?', whereArgs: [echeance.id]))
+          .first);
+      if (v.statut == AppConstants.versementEnDette && v.detteId != null)
+        return v.detteId!;
       if (ScheduleService.resteDu(v) <= 0) {
-        throw ArgumentError('Cette echeance est deja soldee : rien a mettre en dette.');
+        throw ArgumentError(
+            'Cette echeance est deja soldee : rien a mettre en dette.');
       }
       final detteId = await txn.insert(
         'dettes',
@@ -1425,7 +1676,8 @@ class DatabaseService {
   Future<bool> normaliser(int motoId) => _enFile(() async {
         final moto = await obtenirMoto(motoId);
         if (moto == null) return false;
-        final lignes = (await listerVersementsParMoto(motoId)).reversed.toList();
+        final lignes =
+            (await listerVersementsParMoto(motoId)).reversed.toList();
         if (!_normalisationNecessaire(moto, lignes)) return false;
         await _normaliser(motoId);
         return true;
@@ -1436,11 +1688,16 @@ class DatabaseService {
     if (moto == null) return;
     final db = await database;
     await db.transaction((txn) async {
-      final lignes =
-          (await txn.query('versements', where: 'moto_id = ?', whereArgs: [motoId], orderBy: 'date_echeance ASC'))
-              .map(Versement.fromMap)
-              .toList();
-      final aReporter = <({DateTime depuis, List<({DateTime date, double montant})> argent})>[];
+      final lignes = (await txn.query('versements',
+              where: 'moto_id = ?',
+              whereArgs: [motoId],
+              orderBy: 'date_echeance ASC'))
+          .map(Versement.fromMap)
+          .toList();
+      final aReporter = <({
+        DateTime depuis,
+        List<({DateTime date, double montant})> argent
+      })>[];
 
       // 1. Un seul versement par periode. "Tous les N jours" : l'historique
       // a pu suivre un autre rythme, on ne le juge pas.
@@ -1450,25 +1707,32 @@ class DatabaseService {
           // Semaine du calendrier pour tout l'historique ; en mensuel, une
           // echeance a venir encore vide dans un mois deja pris est aussi en trop
           // (le passe, lui, a pu suivre un rythme hebdomadaire : jamais fusionne au mois).
-          final aVenirVide = !v.dateEcheance.isBefore(ScheduleService.aujourdHui()) &&
-              v.statut == AppConstants.versementEnAttente &&
-              ScheduleService.montantPaye(v) == 0;
+          final aVenirVide =
+              !v.dateEcheance.isBefore(ScheduleService.aujourdHui()) &&
+                  v.statut == AppConstants.versementEnAttente &&
+                  ScheduleService.montantPaye(v) == 0;
           final doublon = gardee != null &&
               (ScheduleService.memePeriode(gardee.dateEcheance, v.dateEcheance,
-                      type: AppConstants.freqHebdomadaire, valeur: DateTime.monday) ||
+                      type: AppConstants.freqHebdomadaire,
+                      valeur: DateTime.monday) ||
                   (aVenirVide &&
-                      ScheduleService.memePeriode(gardee.dateEcheance, v.dateEcheance,
-                          type: moto.frequenceType, valeur: moto.frequenceValeur)));
+                      ScheduleService.memePeriode(
+                          gardee.dateEcheance, v.dateEcheance,
+                          type: moto.frequenceType,
+                          valeur: moto.frequenceValeur)));
           if (!doublon) {
             gardee = v;
           } else if (v.statut == AppConstants.versementEnDette) {
             continue; // une dette ne disparait jamais
           } else {
-            final argent = await _retirerArgent(txn, v, ScheduleService.montantPaye(v));
-            await txn.delete('paiements', where: 'versement_id = ?', whereArgs: [v.id]);
+            final argent =
+                await _retirerArgent(txn, v, ScheduleService.montantPaye(v));
+            await txn.delete('paiements',
+                where: 'versement_id = ?', whereArgs: [v.id]);
             await txn.delete('versements', where: 'id = ?', whereArgs: [v.id]);
             lignes.remove(v);
-            if (argent.isNotEmpty) aReporter.add((depuis: gardee.dateEcheance, argent: argent));
+            if (argent.isNotEmpty)
+              aReporter.add((depuis: gardee.dateEcheance, argent: argent));
           }
         }
       }
@@ -1479,7 +1743,8 @@ class DatabaseService {
         final surplus = ScheduleService.montantPaye(v) - v.montantPrevu;
         if (surplus <= 0) continue;
         final argent = await _retirerArgent(txn, v, surplus);
-        await txn.update('versements', {'montant_paye': v.montantPrevu}, where: 'id = ?', whereArgs: [v.id]);
+        await txn.update('versements', {'montant_paye': v.montantPrevu},
+            where: 'id = ?', whereArgs: [v.id]);
         aReporter.add((depuis: v.dateEcheance, argent: argent));
       }
 
@@ -1498,9 +1763,11 @@ class DatabaseService {
         orderBy: 'date_echeance ASC',
       ))
           .map(Versement.fromMap)
-          .where((v) => !(enPause && v.statut == AppConstants.versementEnAttente))
+          .where(
+              (v) => !(enPause && v.statut == AppConstants.versementEnAttente))
           .toList();
-      final premiereIncomplete = aVenir.indexWhere((v) => ScheduleService.resteDu(v) > 0);
+      final premiereIncomplete =
+          aVenir.indexWhere((v) => ScheduleService.resteDu(v) > 0);
       if (premiereIncomplete >= 0) {
         final argent = <({DateTime date, double montant})>[];
         for (final v in aVenir.skip(premiereIncomplete + 1)) {
@@ -1520,7 +1787,9 @@ class DatabaseService {
             whereArgs: [v.id],
           );
         }
-        if (argent.isNotEmpty) await _reporter(txn, moto, aVenir[premiereIncomplete].dateEcheance, argent);
+        if (argent.isNotEmpty)
+          await _reporter(
+              txn, moto, aVenir[premiereIncomplete].dateEcheance, argent);
       }
 
       // Les echeances a venir creees pour une avance et redevenues vides
@@ -1528,8 +1797,13 @@ class DatabaseService {
       // roulement recree les suivantes aux memes dates.
       final vides = (await txn.query(
         'versements',
-        where: 'moto_id = ? AND statut = ? AND montant_paye IS NULL AND date_echeance >= ?',
-        whereArgs: [motoId, AppConstants.versementEnAttente, ScheduleService.aujourdHui().toIso8601String()],
+        where:
+            'moto_id = ? AND statut = ? AND montant_paye IS NULL AND date_echeance >= ?',
+        whereArgs: [
+          motoId,
+          AppConstants.versementEnAttente,
+          ScheduleService.aujourdHui().toIso8601String()
+        ],
         orderBy: 'date_echeance ASC',
       ));
       for (final l in vides.skip(ScheduleService.fenetreEcheances)) {
@@ -1552,10 +1826,13 @@ class DatabaseService {
             ScheduleService.montantPaye(v) == 0;
         final doublon = gardee != null &&
             (ScheduleService.memePeriode(gardee.dateEcheance, v.dateEcheance,
-                    type: AppConstants.freqHebdomadaire, valeur: DateTime.monday) ||
+                    type: AppConstants.freqHebdomadaire,
+                    valeur: DateTime.monday) ||
                 (aVenirVide &&
-                    ScheduleService.memePeriode(gardee.dateEcheance, v.dateEcheance,
-                        type: moto.frequenceType, valeur: moto.frequenceValeur)));
+                    ScheduleService.memePeriode(
+                        gardee.dateEcheance, v.dateEcheance,
+                        type: moto.frequenceType,
+                        valeur: moto.frequenceValeur)));
         if (!doublon) {
           gardee = v;
         } else if (v.statut != AppConstants.versementEnDette) {
@@ -1564,32 +1841,44 @@ class DatabaseService {
       }
     }
     // 2. Trop-payes.
-    if (lignes.any((v) => v.statut == AppConstants.versementPaye && ScheduleService.montantPaye(v) > v.montantPrevu)) {
+    if (lignes.any((v) =>
+        v.statut == AppConstants.versementPaye &&
+        ScheduleService.montantPaye(v) > v.montantPrevu)) {
       return true;
     }
     // 3. La plus ancienne d'abord.
     final enPause = moto.statut != AppConstants.motoActive;
     final comptees = lignes
         .where((v) =>
-            v.statut != AppConstants.versementEnDette && !(enPause && v.statut == AppConstants.versementEnAttente))
+            v.statut != AppConstants.versementEnDette &&
+            !(enPause && v.statut == AppConstants.versementEnAttente))
         .toList();
-    final premiereIncomplete = comptees.indexWhere((v) => ScheduleService.resteDu(v) > 0);
-    if (premiereIncomplete >= 0 && comptees.skip(premiereIncomplete + 1).any((v) => ScheduleService.montantPaye(v) > 0)) {
+    final premiereIncomplete =
+        comptees.indexWhere((v) => ScheduleService.resteDu(v) > 0);
+    if (premiereIncomplete >= 0 &&
+        comptees
+            .skip(premiereIncomplete + 1)
+            .any((v) => ScheduleService.montantPaye(v) > 0)) {
       return true;
     }
     // 4. Echeances a venir vides au-dela de la fenetre.
     final vides = lignes.where((v) =>
-        v.statut == AppConstants.versementEnAttente && v.montantPaye == null && !v.dateEcheance.isBefore(aujourdHui));
+        v.statut == AppConstants.versementEnAttente &&
+        v.montantPaye == null &&
+        !v.dateEcheance.isBefore(aujourdHui));
     return vides.length > ScheduleService.fenetreEcheances;
   }
 
   /// Retire [montant] du journal d'une echeance, en commencant par les
   /// paiements les plus recents ; retourne cet argent avec ses dates.
-  Future<List<({DateTime date, double montant})>> _retirerArgent(Transaction txn, Versement v, double montant) async {
+  Future<List<({DateTime date, double montant})>> _retirerArgent(
+      Transaction txn, Versement v, double montant) async {
     final retire = <({DateTime date, double montant})>[];
     var reste = montant;
-    final paiements =
-        await txn.query('paiements', where: 'versement_id = ?', whereArgs: [v.id], orderBy: 'date DESC, id DESC');
+    final paiements = await txn.query('paiements',
+        where: 'versement_id = ?',
+        whereArgs: [v.id],
+        orderBy: 'date DESC, id DESC');
     for (final p in paiements) {
       if (reste <= 0) break;
       final m = (p['montant'] as num).toDouble();
@@ -1597,13 +1886,15 @@ class DatabaseService {
       if (part == m) {
         await txn.delete('paiements', where: 'id = ?', whereArgs: [p['id']]);
       } else {
-        await txn.update('paiements', {'montant': m - part}, where: 'id = ?', whereArgs: [p['id']]);
+        await txn.update('paiements', {'montant': m - part},
+            where: 'id = ?', whereArgs: [p['id']]);
       }
       retire.add((date: DateTime.parse(p['date'] as String), montant: part));
       reste -= part;
     }
     // Ancienne echeance sans journal : l'argent date de sa validation.
-    if (reste > 0) retire.add((date: v.dateValidation ?? v.dateEcheance, montant: reste));
+    if (reste > 0)
+      retire.add((date: v.dateValidation ?? v.dateEcheance, montant: reste));
     return retire;
   }
 
@@ -1611,11 +1902,12 @@ class DatabaseService {
   /// [ScheduleService.affecterVersement]), en creant au rythme de la moto
   /// celles qui n'existent pas encore. Chaque part garde la date de son
   /// paiement d'origine.
-  Future<void> _reporter(
-      Transaction txn, Moto moto, DateTime depuis, List<({DateTime date, double montant})> argent) async {
+  Future<void> _reporter(Transaction txn, Moto moto, DateTime depuis,
+      List<({DateTime date, double montant})> argent) async {
     final total = argent.fold<double>(0, (t, a) => t + a.montant);
     if (total <= 0) return;
-    final existants = (await txn.query('versements', where: 'moto_id = ?', whereArgs: [moto.id]))
+    final existants = (await txn
+            .query('versements', where: 'moto_id = ?', whereArgs: [moto.id]))
         .map(Versement.fromMap)
         .toList();
     final changements = await _changementsMontant(txn, moto.id!);
@@ -1631,21 +1923,31 @@ class DatabaseService {
     final sources = [...argent];
     for (final a in affectations) {
       final existante = existants
-          .where(
-              (v) => ScheduleService.dateSeule(v.dateEcheance) == a.date && v.statut != AppConstants.versementEnDette)
+          .where((v) =>
+              ScheduleService.dateSeule(v.dateEcheance) == a.date &&
+              v.statut != AppConstants.versementEnDette)
           .firstOrNull;
       final id = existante?.id ??
           await txn.insert(
             'versements',
-            ScheduleService.nouvelleEcheance(moto, changements, a.date, aujourdHui).toMap()..remove('id'),
+            ScheduleService.nouvelleEcheance(
+                    moto, changements, a.date, aujourdHui)
+                .toMap()
+              ..remove('id'),
           );
       var aPayer = a.montant;
       while (aPayer > 0 && sources.isNotEmpty) {
         final s = sources.first;
         final part = s.montant <= aPayer ? s.montant : aPayer;
-        await txn.insert(
-            'paiements', {'versement_id': id, 'moto_id': moto.id, 'montant': part, 'date': s.date.toIso8601String()});
-        final ligne = Versement.fromMap((await txn.query('versements', where: 'id = ?', whereArgs: [id])).first);
+        await txn.insert('paiements', {
+          'versement_id': id,
+          'moto_id': moto.id,
+          'montant': part,
+          'date': s.date.toIso8601String()
+        });
+        final ligne = Versement.fromMap(
+            (await txn.query('versements', where: 'id = ?', whereArgs: [id]))
+                .first);
         await txn.update(
           'versements',
           {
@@ -1667,16 +1969,21 @@ class DatabaseService {
   }
 
   /// Echeances a inserer pour ces dates (voir [ScheduleService.nouvelleEcheance]).
-  Future<List<Versement>> _nouvellesEcheances(Moto moto, List<DateTime> dates) async {
+  Future<List<Versement>> _nouvellesEcheances(
+      Moto moto, List<DateTime> dates) async {
     if (dates.isEmpty) return [];
     final changements = await listerChangementsMontant(moto.id!);
     final aujourdHui = ScheduleService.aujourdHui();
-    return [for (final d in dates) ScheduleService.nouvelleEcheance(moto, changements, d, aujourdHui)];
+    return [
+      for (final d in dates)
+        ScheduleService.nouvelleEcheance(moto, changements, d, aujourdHui)
+    ];
   }
 
   /// Supprime puis insere des echeances dans un seul batch (une seule
   /// transaction) : jamais de moto laissee sans ses echeances a mi-chemin.
-  Future<void> _remplacerEcheances(List<Versement> aSupprimer, List<Versement> aInserer) async {
+  Future<void> _remplacerEcheances(
+      List<Versement> aSupprimer, List<Versement> aInserer) async {
     final db = await database;
     final batch = db.batch();
     for (final v in aSupprimer) {
@@ -1740,7 +2047,8 @@ class DatabaseService {
 
   /// Dépenses récentes, avec filtres optionnels par moto et par période
   /// (sur la date de la dépense, comme le filtre de l'accueil).
-  Future<List<Depense>> listerDepensesRecentes({int? motoId, DateTime? debut, DateTime? fin, int limite = 20}) async {
+  Future<List<Depense>> listerDepensesRecentes(
+      {int? motoId, DateTime? debut, DateTime? fin, int limite = 20}) async {
     final db = await database;
     final conditions = <String>[
       if (motoId != null) 'moto_id = ?',
@@ -1761,7 +2069,8 @@ class DatabaseService {
     return maps.map((m) => Depense.fromMap(m)).toList();
   }
 
-  Future<double> totalDepenses({int? motoId, DateTime? debut, DateTime? fin}) async {
+  Future<double> totalDepenses(
+      {int? motoId, DateTime? debut, DateTime? fin}) async {
     final db = await database;
     final conditions = <String>[];
     final args = <dynamic>[];
@@ -1777,7 +2086,8 @@ class DatabaseService {
       conditions.add('date <= ?');
       args.add(fin.toIso8601String());
     }
-    final where = conditions.isNotEmpty ? 'WHERE ${conditions.join(' AND ')}' : '';
+    final where =
+        conditions.isNotEmpty ? 'WHERE ${conditions.join(' AND ')}' : '';
     final result = await db.rawQuery(
       'SELECT COALESCE(SUM(montant), 0) as total FROM depenses $where',
       args,
@@ -1819,7 +2129,8 @@ class DatabaseService {
     final code = normaliserDevise(saisie);
     if (code == null) return null;
     final db = await database;
-    await db.insert('devises', {'code': code}, conflictAlgorithm: ConflictAlgorithm.ignore);
+    await db.insert('devises', {'code': code},
+        conflictAlgorithm: ConflictAlgorithm.ignore);
     return code;
   }
 
@@ -1834,7 +2145,8 @@ class DatabaseService {
   /// car [Parametre.copyWith] ne peut pas remettre ce champ a null.
   Future<void> definirCategorieActive(int? categorieId) async {
     final db = await database;
-    await db.update('parametres', {'categorie_active_id': categorieId}, where: 'id = ?', whereArgs: [1]);
+    await db.update('parametres', {'categorie_active_id': categorieId},
+        where: 'id = ?', whereArgs: [1]);
   }
 
   // ---------------------------------------------------------------------
@@ -1848,7 +2160,8 @@ class DatabaseService {
 
   Future<int> modifierCategorieActivite(CategorieActivite c) async {
     final db = await database;
-    return db.update('categories_activite', c.toMap(), where: 'id = ?', whereArgs: [c.id]);
+    return db.update('categories_activite', c.toMap(),
+        where: 'id = ?', whereArgs: [c.id]);
   }
 
   Future<List<CategorieActivite>> listerCategoriesActivite() async {
@@ -1859,7 +2172,8 @@ class DatabaseService {
 
   Future<CategorieActivite?> obtenirCategorieActivite(int id) async {
     final db = await database;
-    final maps = await db.query('categories_activite', where: 'id = ?', whereArgs: [id]);
+    final maps =
+        await db.query('categories_activite', where: 'id = ?', whereArgs: [id]);
     if (maps.isEmpty) return null;
     return CategorieActivite.fromMap(maps.first);
   }
@@ -1871,13 +2185,18 @@ class DatabaseService {
     final db = await database;
     await db.transaction((txn) async {
       await _detacherDettesEntites(txn,
-          filtreLienId: 'AND lien_id IN (SELECT id FROM categorie_entites WHERE categorie_id = ?)', args: [id]);
-      final entites = await txn.query('categorie_entites', columns: ['id'], where: 'categorie_id = ?', whereArgs: [id]);
+          filtreLienId:
+              'AND lien_id IN (SELECT id FROM categorie_entites WHERE categorie_id = ?)',
+          args: [id]);
+      final entites = await txn.query('categorie_entites',
+          columns: ['id'], where: 'categorie_id = ?', whereArgs: [id]);
       for (final e in entites) {
         await _supprimerContenuEntite(txn, e['id'] as int);
       }
-      await txn.delete('categorie_entites', where: 'categorie_id = ?', whereArgs: [id]);
-      await txn.delete('categorie_champs', where: 'categorie_id = ?', whereArgs: [id]);
+      await txn.delete('categorie_entites',
+          where: 'categorie_id = ?', whereArgs: [id]);
+      await txn.delete('categorie_champs',
+          where: 'categorie_id = ?', whereArgs: [id]);
       await txn.delete('categories_activite', where: 'id = ?', whereArgs: [id]);
       await txn.update('parametres', {'categorie_active_id': null},
           where: 'id = ? AND categorie_active_id = ?', whereArgs: [1, id]);
@@ -1901,7 +2220,8 @@ class DatabaseService {
       await txn.delete('categorie_entites');
       await txn.delete('categorie_champs');
       await txn.delete('categories_activite');
-      await txn.update('parametres', {'categorie_active_id': null}, where: 'id = ?', whereArgs: [1]);
+      await txn.update('parametres', {'categorie_active_id': null},
+          where: 'id = ?', whereArgs: [1]);
     });
   }
 
@@ -1910,13 +2230,15 @@ class DatabaseService {
   Future<int> insererEntiteCategorie(CategorieEntite e) async {
     final db = await database;
     final nom = await _verifierNomEntite(db, e);
-    return db.insert('categorie_entites', (e.toMap()..remove('id'))..['nom'] = nom);
+    return db.insert(
+        'categorie_entites', (e.toMap()..remove('id'))..['nom'] = nom);
   }
 
   Future<int> modifierEntiteCategorie(CategorieEntite e) async {
     final db = await database;
     final nom = await _verifierNomEntite(db, e);
-    return db.update('categorie_entites', e.toMap()..['nom'] = nom, where: 'id = ?', whereArgs: [e.id]);
+    return db.update('categorie_entites', e.toMap()..['nom'] = nom,
+        where: 'id = ?', whereArgs: [e.id]);
   }
 
   /// Nom nettoye, unique dans sa categorie (sans tenir compte des majuscules
@@ -1928,10 +2250,13 @@ class DatabaseService {
     // Comparaison en Dart, comme pour les gerants (LOWER de SQLite ignore les accents).
     final autres = await db.query('categorie_entites',
         columns: ['nom'],
-        where: e.id == null ? 'categorie_id = ?' : 'categorie_id = ? AND id != ?',
+        where:
+            e.id == null ? 'categorie_id = ?' : 'categorie_id = ? AND id != ?',
         whereArgs: [e.categorieId, if (e.id != null) e.id]);
-    if (autres.any((a) => (a['nom'] as String).trim().toLowerCase() == nom.toLowerCase())) {
-      throw Exception('"$nom" existe deja dans cette categorie : choisissez un autre nom.');
+    if (autres.any((a) =>
+        (a['nom'] as String).trim().toLowerCase() == nom.toLowerCase())) {
+      throw Exception(
+          '"$nom" existe deja dans cette categorie : choisissez un autre nom.');
     }
     return nom;
   }
@@ -1941,7 +2266,8 @@ class DatabaseService {
   Future<void> supprimerEntiteCategorie(int id) async {
     final db = await database;
     await db.transaction((txn) async {
-      await _detacherDettesEntites(txn, filtreLienId: 'AND lien_id = ?', args: [id]);
+      await _detacherDettesEntites(txn,
+          filtreLienId: 'AND lien_id = ?', args: [id]);
       await _supprimerContenuEntite(txn, id);
       await txn.delete('categorie_entites', where: 'id = ?', whereArgs: [id]);
     });
@@ -1951,13 +2277,20 @@ class DatabaseService {
   /// notes vocales, valeurs de champs, gerants), mais pas l'entite elle-meme.
   /// Seul endroit qui connait cette liste : une nouvelle table rattachee a
   /// une entite s'ajoute ici, pour toutes les suppressions a la fois.
-  Future<void> _supprimerContenuEntite(DatabaseExecutor txn, int entiteId) async {
-    const operationsDeLEntite = 'transaction_id IN (SELECT id FROM categorie_transactions WHERE entite_id = ?)';
-    await txn.delete('categorie_transaction_valeurs', where: operationsDeLEntite, whereArgs: [entiteId]);
-    await txn.delete('categorie_transaction_audios', where: operationsDeLEntite, whereArgs: [entiteId]);
-    await txn.delete('categorie_transactions', where: 'entite_id = ?', whereArgs: [entiteId]);
-    await txn.delete('categorie_entite_valeurs', where: 'entite_id = ?', whereArgs: [entiteId]);
-    await txn.delete('categorie_gerants', where: 'entite_id = ?', whereArgs: [entiteId]);
+  Future<void> _supprimerContenuEntite(
+      DatabaseExecutor txn, int entiteId) async {
+    const operationsDeLEntite =
+        'transaction_id IN (SELECT id FROM categorie_transactions WHERE entite_id = ?)';
+    await txn.delete('categorie_transaction_valeurs',
+        where: operationsDeLEntite, whereArgs: [entiteId]);
+    await txn.delete('categorie_transaction_audios',
+        where: operationsDeLEntite, whereArgs: [entiteId]);
+    await txn.delete('categorie_transactions',
+        where: 'entite_id = ?', whereArgs: [entiteId]);
+    await txn.delete('categorie_entite_valeurs',
+        where: 'entite_id = ?', whereArgs: [entiteId]);
+    await txn.delete('categorie_gerants',
+        where: 'entite_id = ?', whereArgs: [entiteId]);
   }
 
   Future<List<CategorieEntite>> listerEntitesCategorie(int categorieId) async {
@@ -1973,7 +2306,8 @@ class DatabaseService {
 
   Future<CategorieEntite?> obtenirEntiteCategorie(int id) async {
     final db = await database;
-    final maps = await db.query('categorie_entites', where: 'id = ?', whereArgs: [id]);
+    final maps =
+        await db.query('categorie_entites', where: 'id = ?', whereArgs: [id]);
     if (maps.isEmpty) return null;
     return CategorieEntite.fromMap(maps.first);
   }
@@ -1981,12 +2315,15 @@ class DatabaseService {
   // -- Transactions (revenus/depenses generiques) --
 
   /// Ajoute une operation, avec sa note vocale eventuelle (les deux ou rien).
-  Future<int> insererTransactionCategorie(CategorieTransaction t, {Uint8List? audio}) async {
+  Future<int> insererTransactionCategorie(CategorieTransaction t,
+      {Uint8List? audio}) async {
     final db = await database;
     return db.transaction((txn) async {
-      final id = await txn.insert('categorie_transactions', t.toMap()..remove('id'));
+      final id =
+          await txn.insert('categorie_transactions', t.toMap()..remove('id'));
       if (audio != null) {
-        await txn.insert('categorie_transaction_audios', {'transaction_id': id, 'audio': audio});
+        await txn.insert('categorie_transaction_audios',
+            {'transaction_id': id, 'audio': audio});
       }
       return id;
     });
@@ -1994,14 +2331,17 @@ class DatabaseService {
 
   Future<CategorieTransaction?> obtenirTransactionCategorie(int id) async {
     final db = await database;
-    final maps = await db.query('categorie_transactions', where: 'id = ?', whereArgs: [id]);
+    final maps = await db
+        .query('categorie_transactions', where: 'id = ?', whereArgs: [id]);
     return maps.isEmpty ? null : CategorieTransaction.fromMap(maps.first);
   }
 
   Future<Uint8List?> obtenirAudioTransaction(int transactionId) async {
     final db = await database;
     final lignes = await db.query('categorie_transaction_audios',
-        columns: ['audio'], where: 'transaction_id = ?', whereArgs: [transactionId]);
+        columns: ['audio'],
+        where: 'transaction_id = ?',
+        whereArgs: [transactionId]);
     return lignes.isEmpty ? null : lignes.first['audio'] as Uint8List;
   }
 
@@ -2018,19 +2358,24 @@ class DatabaseService {
 
   Future<int> modifierTransactionCategorie(CategorieTransaction t) async {
     final db = await database;
-    return db.update('categorie_transactions', t.toMap(), where: 'id = ?', whereArgs: [t.id]);
+    return db.update('categorie_transactions', t.toMap(),
+        where: 'id = ?', whereArgs: [t.id]);
   }
 
   Future<void> supprimerTransactionCategorie(int id) async {
     final db = await database;
     await db.transaction((txn) async {
-      await txn.delete('categorie_transaction_valeurs', where: 'transaction_id = ?', whereArgs: [id]);
-      await txn.delete('categorie_transaction_audios', where: 'transaction_id = ?', whereArgs: [id]);
-      await txn.delete('categorie_transactions', where: 'id = ?', whereArgs: [id]);
+      await txn.delete('categorie_transaction_valeurs',
+          where: 'transaction_id = ?', whereArgs: [id]);
+      await txn.delete('categorie_transaction_audios',
+          where: 'transaction_id = ?', whereArgs: [id]);
+      await txn
+          .delete('categorie_transactions', where: 'id = ?', whereArgs: [id]);
     });
   }
 
-  Future<List<CategorieTransaction>> listerTransactionsEntite(int entiteId) async {
+  Future<List<CategorieTransaction>> listerTransactionsEntite(
+      int entiteId) async {
     final db = await database;
     final maps = await db.query(
       'categorie_transactions',
@@ -2043,7 +2388,8 @@ class DatabaseService {
 
   /// Toutes les transactions d'une categorie, toutes entites confondues
   /// (utilise pour l'export Excel).
-  Future<List<CategorieTransaction>> listerTransactionsCategorie(int categorieId) async {
+  Future<List<CategorieTransaction>> listerTransactionsCategorie(
+      int categorieId) async {
     final db = await database;
     final maps = await db.rawQuery(
       'SELECT ct.* FROM categorie_transactions ct '
@@ -2062,28 +2408,34 @@ class DatabaseService {
     await db.transaction((txn) async {
       // Comme supprimerEntiteCategorie : les dettes liees restent, detachees.
       await _detacherDettesEntites(txn,
-          filtreLienId: 'AND lien_id IN (SELECT id FROM categorie_entites WHERE categorie_id = ?)',
+          filtreLienId:
+              'AND lien_id IN (SELECT id FROM categorie_entites WHERE categorie_id = ?)',
           args: [categorieId]);
-      final entites =
-          await txn.query('categorie_entites', columns: ['id'], where: 'categorie_id = ?', whereArgs: [categorieId]);
+      final entites = await txn.query('categorie_entites',
+          columns: ['id'], where: 'categorie_id = ?', whereArgs: [categorieId]);
       for (final e in entites) {
         await _supprimerContenuEntite(txn, e['id'] as int);
       }
-      await txn.delete('categorie_entites', where: 'categorie_id = ?', whereArgs: [categorieId]);
+      await txn.delete('categorie_entites',
+          where: 'categorie_id = ?', whereArgs: [categorieId]);
     });
   }
 
   /// Dettes liees aux entites (d'une categorie, ou de toutes) : id de la
   /// dette -> (categorie, entite) par leurs noms. A garder avant un import qui
   /// recree les entites (nouveaux numeros), pour les relier ensuite.
-  Future<Map<int, ({String categorie, String entite, String? gerant})>> liensDettesEntites({int? categorieId}) async {
+  Future<Map<int, ({String categorie, String entite, String? gerant})>>
+      liensDettesEntites({int? categorieId}) async {
     final db = await database;
     final lignes = await db.rawQuery(
       'SELECT d.id, c.nom AS categorie, e.nom AS entite, g.nom AS gerant FROM dettes d '
       'JOIN categorie_entites e ON e.id = d.lien_id JOIN categories_activite c ON c.id = e.categorie_id '
       'LEFT JOIN categorie_gerants g ON g.id = d.gerant_id '
       'WHERE d.lien_type = ?${categorieId != null ? ' AND c.id = ?' : ''}',
-      [AppConstants.detteLienCategorieEntite, if (categorieId != null) categorieId],
+      [
+        AppConstants.detteLienCategorieEntite,
+        if (categorieId != null) categorieId
+      ],
     );
     return {
       for (final l in lignes)
@@ -2098,7 +2450,9 @@ class DatabaseService {
   /// Relie chaque dette a l'entite du meme nom (dans la categorie du meme
   /// nom), et a la meme personne, apres un import : elle reste dans le solde
   /// de la boutique. Une dette dont l'entite n'existe plus reste detachee.
-  Future<void> relierDettesAuxEntites(Map<int, ({String categorie, String entite, String? gerant})> liens) async {
+  Future<void> relierDettesAuxEntites(
+      Map<int, ({String categorie, String entite, String? gerant})>
+          liens) async {
     final db = await database;
     for (final lien in liens.entries) {
       final entite = await db.rawQuery(
@@ -2113,12 +2467,19 @@ class DatabaseService {
       final nom = lien.value.gerant;
       int? gerant;
       if (nom != null) {
-        gerant = (await listerGerants(entiteId)).where((g) => g.nom.toLowerCase() == nom.toLowerCase()).firstOrNull?.id ??
+        gerant = (await listerGerants(entiteId))
+                .where((g) => g.nom.toLowerCase() == nom.toLowerCase())
+                .firstOrNull
+                ?.id ??
             await insererGerant(CategorieGerant(entiteId: entiteId, nom: nom));
       }
       await db.update(
         'dettes',
-        {'lien_type': AppConstants.detteLienCategorieEntite, 'lien_id': entiteId, 'gerant_id': gerant},
+        {
+          'lien_type': AppConstants.detteLienCategorieEntite,
+          'lien_id': entiteId,
+          'gerant_id': gerant
+        },
         where: 'id = ? AND (lien_type IS NULL OR lien_type = ?)',
         whereArgs: [lien.key, AppConstants.detteLienCategorieEntite],
       );
@@ -2130,14 +2491,16 @@ class DatabaseService {
   Future<int> insererGerant(CategorieGerant g) async {
     final db = await database;
     final nom = await _verifierNomGerant(db, g);
-    return db.insert('categorie_gerants', (g.copyWith(nom: nom).toMap())..remove('id'));
+    return db.insert(
+        'categorie_gerants', (g.copyWith(nom: nom).toMap())..remove('id'));
   }
 
   /// Renommer ou archiver un gerant.
   Future<int> modifierGerant(CategorieGerant g) async {
     final db = await database;
     final nom = await _verifierNomGerant(db, g);
-    return db.update('categorie_gerants', g.copyWith(nom: nom).toMap(), where: 'id = ?', whereArgs: [g.id]);
+    return db.update('categorie_gerants', g.copyWith(nom: nom).toMap(),
+        where: 'id = ?', whereArgs: [g.id]);
   }
 
   /// Nom nettoye, unique dans l'entite (l'import Excel retrouve un gerant
@@ -2155,7 +2518,8 @@ class DatabaseService {
         columns: ['nom'],
         where: g.id == null ? 'entite_id = ?' : 'entite_id = ? AND id != ?',
         whereArgs: [g.entiteId, if (g.id != null) g.id]);
-    if (autres.any((a) => (a['nom'] as String).trim().toLowerCase() == nom.toLowerCase())) {
+    if (autres.any((a) =>
+        (a['nom'] as String).trim().toLowerCase() == nom.toLowerCase())) {
       throw Exception('Un gerant nomme "$nom" existe deja.');
     }
     return nom;
@@ -2164,7 +2528,9 @@ class DatabaseService {
   Future<List<CategorieGerant>> listerGerants(int entiteId) async {
     final db = await database;
     final maps = await db.query('categorie_gerants',
-        where: 'entite_id = ?', whereArgs: [entiteId], orderBy: 'date_creation, id');
+        where: 'entite_id = ?',
+        whereArgs: [entiteId],
+        orderBy: 'date_creation, id');
     return maps.map(CategorieGerant.fromMap).toList();
   }
 
@@ -2177,7 +2543,8 @@ class DatabaseService {
         '(SELECT COUNT(*) FROM dettes WHERE gerant_id = ? AND lien_type = ?)',
         [id, id, AppConstants.detteLienCategorieEntite]));
     if ((operations ?? 0) > 0) {
-      throw Exception('Ce gerant a des operations ou des dettes : archivez-le au lieu de le supprimer.');
+      throw Exception(
+          'Ce gerant a des operations ou des dettes : archivez-le au lieu de le supprimer.');
     }
     await db.delete('categorie_gerants', where: 'id = ?', whereArgs: [id]);
   }
@@ -2194,7 +2561,10 @@ class DatabaseService {
       'FROM categorie_transactions WHERE entite_id = ? GROUP BY gerant_id',
       [AppConstants.transactionRevenu, entiteId],
     );
-    final soldes = {for (final l in lignes) l['gerant_id'] as int?: (l['solde'] as num).toDouble()};
+    final soldes = {
+      for (final l in lignes)
+        l['gerant_id'] as int?: (l['solde'] as num).toDouble()
+    };
     for (final d in await dettesEntites(entiteId: entiteId)) {
       soldes[d.gerant] = (soldes[d.gerant] ?? 0) - d.accorde + d.rembourse;
     }
@@ -2226,8 +2596,8 @@ class DatabaseService {
   /// proprietaire) : montant accorde (sorti de la boutique) et rembourse
   /// (revenu). Seule formule des dettes d'une boutique ; d'une entite ou de
   /// toute une categorie, dans la devise de sa categorie.
-  Future<List<({int entite, int? gerant, double accorde, double rembourse})>> dettesEntites(
-      {int? entiteId, int? categorieId}) async {
+  Future<List<({int entite, int? gerant, double accorde, double rembourse})>>
+      dettesEntites({int? entiteId, int? categorieId}) async {
     final db = await database;
     final lignes = await db.rawQuery(
       'SELECT d.lien_id AS entite, d.gerant_id AS gerant, SUM(d.montant_initial) AS accorde, '
@@ -2235,7 +2605,11 @@ class DatabaseService {
       'FROM dettes d WHERE d.lien_type = ?${entiteId != null ? ' AND d.lien_id = ?' : ''}'
       '${categorieId != null ? ' AND d.lien_id IN (SELECT id FROM categorie_entites WHERE categorie_id = ?)' : ''} '
       'GROUP BY d.lien_id, d.gerant_id',
-      [AppConstants.detteLienCategorieEntite, if (entiteId != null) entiteId, if (categorieId != null) categorieId],
+      [
+        AppConstants.detteLienCategorieEntite,
+        if (entiteId != null) entiteId,
+        if (categorieId != null) categorieId
+      ],
     );
     return [
       for (final l in lignes)
@@ -2253,15 +2627,22 @@ class DatabaseService {
   /// Solde d'une entite : total des revenus moins total des depenses — la
   /// somme des comptes de chaque personne ([soldesParPersonne], seule formule).
   Future<double> soldeEntiteCategorie(int entiteId) async =>
-      (await soldesParPersonne(entiteId)).values.fold<double>(0, (t, s) => t + s);
+      (await soldesParPersonne(entiteId))
+          .values
+          .fold<double>(0, (t, s) => t + s);
 
   /// Totaux (revenus, depenses) sur l'ensemble d'une categorie, toutes
   /// entites confondues — pour le tableau de bord de la categorie.
   /// [dettes] : accordees par ses entites (sorties) ; [remboursements] : ce
   /// qui en est revenu. Solde de la categorie = revenus - depenses - dettes
   /// + remboursements = somme de ses entites.
-  Future<({double revenus, double depenses, double dettes, double remboursements})> totauxCategorie(
-      int categorieId) async {
+  Future<
+      ({
+        double revenus,
+        double depenses,
+        double dettes,
+        double remboursements
+      })> totauxCategorie(int categorieId) async {
     final db = await database;
     final result = await db.rawQuery(
       "SELECT ct.type as type, COALESCE(SUM(ct.montant), 0) as total "
@@ -2303,9 +2684,11 @@ class DatabaseService {
   Future<int> modifierDette(Dette d) async {
     final db = await database;
     final avant = d.id == null ? null : await obtenirDette(d.id!);
-    final lienChange = avant != null && (avant.lienType != d.lienType || avant.lienId != d.lienId);
+    final lienChange = avant != null &&
+        (avant.lienType != d.lienType || avant.lienId != d.lienId);
     if (lienChange && (await listerRemboursements(d.id!)).isNotEmpty) {
-      throw StateError('Cette dette a deja des remboursements : sa moto ou sa boutique ne peut plus changer.');
+      throw StateError(
+          'Cette dette a deja des remboursements : sa moto ou sa boutique ne peut plus changer.');
     }
     return db.update('dettes', d.toMap(), where: 'id = ?', whereArgs: [d.id]);
   }
@@ -2319,21 +2702,29 @@ class DatabaseService {
         final db = await database;
         final motoIds = <int>{};
         await db.transaction((txn) async {
-          final echeances =
-              (await txn.query('versements', where: 'dette_id = ?', whereArgs: [id])).map(Versement.fromMap).toList();
+          final echeances = (await txn
+                  .query('versements', where: 'dette_id = ?', whereArgs: [id]))
+              .map(Versement.fromMap)
+              .toList();
           final argent = [
-            for (final r in await txn.query('dette_remboursements', where: 'dette_id = ?', whereArgs: [id]))
-              (montant: (r['montant'] as num).toDouble(), date: r['date'] as String),
+            for (final r in await txn.query('dette_remboursements',
+                where: 'dette_id = ?', whereArgs: [id]))
+              (
+                montant: (r['montant'] as num).toDouble(),
+                date: r['date'] as String
+              ),
           ];
           // Dette ajoutee a la main : l'argent recu ne disparait pas en silence.
           if (echeances.isEmpty && argent.isNotEmpty) {
-            throw StateError('Cette dette a deja recu des remboursements : supprimez-les d\'abord.');
+            throw StateError(
+                'Cette dette a deja recu des remboursements : supprimez-les d\'abord.');
           }
           for (final v in echeances) {
             motoIds.add(v.motoId);
             await _rendreEcheanceDue(txn, v, argent: argent);
           }
-          await txn.delete('dette_remboursements', where: 'dette_id = ?', whereArgs: [id]);
+          await txn.delete('dette_remboursements',
+              where: 'dette_id = ?', whereArgs: [id]);
           await txn.delete('dettes', where: 'id = ?', whereArgs: [id]);
         });
         for (final m in motoIds) {
@@ -2350,9 +2741,15 @@ class DatabaseService {
     for (final r in argent) {
       final montant = r.montant;
       final date = r.date;
-      await txn.insert('paiements', {'versement_id': v.id, 'moto_id': v.motoId, 'montant': montant, 'date': date});
+      await txn.insert('paiements', {
+        'versement_id': v.id,
+        'moto_id': v.motoId,
+        'montant': montant,
+        'date': date
+      });
       paye += montant;
-      if (derniereDate == null || date.compareTo(derniereDate) > 0) derniereDate = date;
+      if (derniereDate == null || date.compareTo(derniereDate) > 0)
+        derniereDate = date;
     }
     final aujourdHui = ScheduleService.aujourdHui();
     await txn.update(
@@ -2376,7 +2773,8 @@ class DatabaseService {
   /// ou toutes) : l'argent reste du, la dette devient independante et garde
   /// sa devise (la devise globale, celle des motos). Sans ca, elle pointait
   /// vers une moto disparue.
-  Future<void> _detacherDettesMotos(DatabaseExecutor ex, String deviseGlobale, {int? motoId}) async {
+  Future<void> _detacherDettesMotos(DatabaseExecutor ex, String deviseGlobale,
+      {int? motoId}) async {
     await ex.rawUpdate(
       'UPDATE dettes SET lien_type = NULL, lien_id = NULL, devise_symbole = ? '
       'WHERE lien_type = ?${motoId != null ? ' AND lien_id = ?' : ''}',
@@ -2447,7 +2845,8 @@ class DatabaseService {
 
   Future<int> modifierRemboursement(DetteRemboursement r) async {
     final db = await database;
-    return db.update('dette_remboursements', r.toMap(), where: 'id = ?', whereArgs: [r.id]);
+    return db.update('dette_remboursements', r.toMap(),
+        where: 'id = ?', whereArgs: [r.id]);
   }
 
   Future<void> supprimerRemboursement(int id) async {
@@ -2457,8 +2856,8 @@ class DatabaseService {
 
   Future<List<DetteRemboursement>> listerRemboursements(int detteId) async {
     final db = await database;
-    final maps =
-        await db.query('dette_remboursements', where: 'dette_id = ?', whereArgs: [detteId], orderBy: 'date DESC');
+    final maps = await db.query('dette_remboursements',
+        where: 'dette_id = ?', whereArgs: [detteId], orderBy: 'date DESC');
     return maps.map((m) => DetteRemboursement.fromMap(m)).toList();
   }
 
@@ -2466,14 +2865,18 @@ class DatabaseService {
   /// recent au plus ancien, avec leur dette : un chauffeur qui rembourse une
   /// dette liee a sa moto paie dans la caisse de cette moto (voir
   /// [totalEncaisse]). Filtres optionnels par moto et par date du remboursement.
-  Future<List<({DetteRemboursement remboursement, Dette dette})>> listerRemboursementsMotos({
+  Future<List<({DetteRemboursement remboursement, Dette dette})>>
+      listerRemboursementsMotos({
     int? motoId,
     DateTime? debut,
     DateTime? fin,
     int? limite,
   }) async {
     final db = await database;
-    final conditions = <String>['d.lien_type = ?', 'd.lien_id IN (SELECT id FROM motos)'];
+    final conditions = <String>[
+      'd.lien_type = ?',
+      'd.lien_id IN (SELECT id FROM motos)'
+    ];
     final args = <Object?>[AppConstants.detteLienMoto];
     if (motoId != null) {
       conditions.add('d.lien_id = ?');
@@ -2509,14 +2912,18 @@ class DatabaseService {
   }
 
   /// Total des remboursements de dettes encaisses par une moto (ou toutes).
-  Future<double> totalRemboursementsMotos({int? motoId, DateTime? debut, DateTime? fin}) async {
-    final remboursements = await listerRemboursementsMotos(motoId: motoId, debut: debut, fin: fin);
-    return remboursements.fold<double>(0, (total, e) => total + e.remboursement.montant);
+  Future<double> totalRemboursementsMotos(
+      {int? motoId, DateTime? debut, DateTime? fin}) async {
+    final remboursements =
+        await listerRemboursementsMotos(motoId: motoId, debut: debut, fin: fin);
+    return remboursements.fold<double>(
+        0, (total, e) => total + e.remboursement.montant);
   }
 
   /// Montant restant du pour une dette : montant initial moins la somme
   /// des remboursements recus. 0 (ou moins, si trop rembourse) = soldee.
-  Future<double> soldeDette(int detteId) async => (await soldesDettes(detteId: detteId))[detteId] ?? 0;
+  Future<double> soldeDette(int detteId) async =>
+      (await soldesDettes(detteId: detteId))[detteId] ?? 0;
 
   /// Solde restant de chaque dette (montant initial moins ses
   /// remboursements), en une seule requete pour toutes les dettes.
@@ -2524,7 +2931,8 @@ class DatabaseService {
   Future<Map<int, DateTime>> derniersRemboursements() async {
     final db = await database;
     return {
-      for (final l in await db.rawQuery('SELECT dette_id, MAX(date) AS d FROM dette_remboursements GROUP BY dette_id'))
+      for (final l in await db.rawQuery(
+          'SELECT dette_id, MAX(date) AS d FROM dette_remboursements GROUP BY dette_id'))
         l['dette_id'] as int: DateTime.parse(l['d'] as String),
     };
   }
@@ -2538,11 +2946,14 @@ class DatabaseService {
       '${detteId != null ? ' WHERE d.id = ?' : ''} GROUP BY d.id',
       [if (detteId != null) detteId],
     );
-    return {for (final l in lignes) l['id'] as int: (l['solde'] as num).toDouble()};
+    return {
+      for (final l in lignes) l['id'] as int: (l['solde'] as num).toDouble()
+    };
   }
 
   /// Devise effective d'une dette — voir [_resolveurDeviseDette].
-  Future<String> deviseEffectiveDette(Dette dette) async => (await _resolveurDeviseDette())(dette);
+  Future<String> deviseEffectiveDette(Dette dette) async =>
+      (await _resolveurDeviseDette())(dette);
 
   /// Devise effective de plusieurs dettes en 2 requetes au total.
   Future<Map<int, String>> devisesEffectivesDettes(List<Dette> dettes) async {
@@ -2565,7 +2976,9 @@ class DatabaseService {
     final lignes = await db.rawQuery(
       'SELECT e.id, c.devise_symbole FROM categorie_entites e JOIN categories_activite c ON c.id = e.categorie_id',
     );
-    final deviseParEntite = {for (final l in lignes) l['id'] as int: l['devise_symbole'] as String};
+    final deviseParEntite = {
+      for (final l in lignes) l['id'] as int: l['devise_symbole'] as String
+    };
     return (Dette dette) {
       if (dette.lienType == AppConstants.detteLienMoto) return deviseGlobale;
       if (dette.lienType == AppConstants.detteLienCategorieEntite) {
@@ -2579,7 +2992,8 @@ class DatabaseService {
 
   /// Totaux des soldes encore dus, groupes par devise : une dette en FG et
   /// une en FCFA ne s'additionnent jamais. Partage avec l'ecran des dettes.
-  static Map<String, double> totauxEnCoursParDevise(Map<int, double> soldes, Map<int, String> devises) {
+  static Map<String, double> totauxEnCoursParDevise(
+      Map<int, double> soldes, Map<int, String> devises) {
     final totaux = <String, double>{};
     soldes.forEach((id, solde) {
       final devise = devises[id];
@@ -2592,5 +3006,6 @@ class DatabaseService {
   /// Somme des montants encore dus, toutes dettes non soldees confondues,
   /// groupee par devise effective.
   Future<Map<String, double>> totauxDettesEnCoursParDevise() async =>
-      totauxEnCoursParDevise(await soldesDettes(), await devisesEffectivesDettes(await listerDettes()));
+      totauxEnCoursParDevise(await soldesDettes(),
+          await devisesEffectivesDettes(await listerDettes()));
 }

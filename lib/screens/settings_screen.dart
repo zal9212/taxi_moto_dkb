@@ -10,10 +10,12 @@ import '../services/excel_service.dart';
 import '../widgets/confirmation_dates_futures.dart';
 import '../services/notification_service.dart';
 import '../services/pdf_service.dart';
+import '../services/sync_service.dart';
 import 'categorie/categories_screen.dart';
 import 'dette/dettes_screen.dart';
 import 'lock_screen.dart';
 import 'stats_screen.dart';
+import 'sync_screen.dart';
 import '../utils/formatters.dart';
 import '../widgets/champ_devise.dart';
 
@@ -72,7 +74,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               for (final d in options)
                 ListTile(
-                  leading: Icon(d == actuelle ? Icons.radio_button_checked : Icons.radio_button_off, size: 20),
+                  leading: Icon(
+                      d == actuelle
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_off,
+                      size: 20),
                   title: Text(d),
                   trailing: d == actuelle
                       ? null
@@ -92,7 +98,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: const Text('Ajouter une devise...'),
                 onTap: () async {
                   final code = await ajouterDeviseDialogue(context);
-                  if (code != null && context.mounted) Navigator.pop(context, code);
+                  if (code != null && context.mounted)
+                    Navigator.pop(context, code);
                 },
               ),
             ],
@@ -101,7 +108,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
     if (choix == null || choix == actuelle) return;
-    await _db.enregistrerParametres(_parametres!.copyWith(deviseSymbole: choix));
+    await _db
+        .enregistrerParametres(_parametres!.copyWith(deviseSymbole: choix));
     _charger();
   }
 
@@ -114,13 +122,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
         children: options
             .map((h) => SimpleDialogOption(
                   onPressed: () => Navigator.pop(context, h),
-                  child: Text(h < 24 ? '$h heure(s) avant' : '${h ~/ 24} jour(s) avant'),
+                  child: Text(h < 24
+                      ? '$h heure(s) avant'
+                      : '${h ~/ 24} jour(s) avant'),
                 ))
             .toList(),
       ),
     );
     if (choix != null) {
-      await _db.enregistrerParametres(_parametres!.copyWith(delaiNotificationHeures: choix));
+      await _db.enregistrerParametres(
+          _parametres!.copyWith(delaiNotificationHeures: choix));
       await NotificationService.reprogrammerTousLesRappels();
       _charger();
     }
@@ -141,7 +152,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               obscureText: true,
               keyboardType: TextInputType.number,
               maxLength: 4,
-              decoration: const InputDecoration(labelText: 'Nouveau code (4 chiffres)'),
+              decoration:
+                  const InputDecoration(labelText: 'Nouveau code (4 chiffres)'),
             ),
             TextField(
               controller: controleur2,
@@ -153,8 +165,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annuler')),
-          ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Valider')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Annuler')),
+          ElevatedButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Valider')),
         ],
       ),
     );
@@ -162,12 +178,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
         controleur1.text.length == 4 &&
         controleur1.text == controleur2.text) {
       await AuthService.definirPin(controleur1.text);
+      try {
+        await SyncService.changerPinBackend(controleur1.text);
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+                content: Text(
+                    'PIN local modifie, synchronisation serveur en attente : $e')),
+          );
+        }
+      }
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Code PIN mis a jour')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Code PIN mis a jour')));
       _charger();
     } else if (ok == true) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Les codes ne correspondent pas')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Les codes ne correspondent pas')));
       }
     }
   }
@@ -181,7 +210,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'L\'application ne demandera plus de code (ni d\'empreinte/Face ID) '
             'a l\'ouverture. Vos donnees ne seront plus protegees par un verrouillage.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annuler')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Annuler')),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
             style: TextButton.styleFrom(foregroundColor: AppColors.danger),
@@ -213,8 +244,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final motos = await _db.listerMotos();
       // Memes chiffres que la fiche de chaque moto, en une passe (etatsMotos).
       final etats = await _db.etatsMotos();
-      final encaisseParMoto = {for (final e in etats.entries) e.key: e.value.encaisse};
-      final compteParMoto = {for (final e in etats.entries) e.key: e.value.compte};
+      final encaisseParMoto = {
+        for (final e in etats.entries) e.key: e.value.encaisse
+      };
+      final compteParMoto = {
+        for (final e in etats.entries) e.key: e.value.compte
+      };
       final depensesParMoto = <int, List<Depense>>{};
       for (final m in motos) {
         if (m.id == null) continue;
@@ -229,8 +264,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Erreur lors de la generation du rapport : $e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('Erreur lors de la generation du rapport : $e')));
       }
     } finally {
       if (mounted) setState(() => _generationRapportEnCours = false);
@@ -243,8 +278,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await BackupService.exporter();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Erreur lors de l\'export : $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Erreur lors de l\'export : $e')));
       }
     } finally {
       if (mounted) setState(() => _sauvegardeEnCours = false);
@@ -274,7 +309,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'categories et dettes) seront definitivement remplacees par '
             'celles de cette sauvegarde. Cette action est irreversible.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annuler')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Annuler')),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
             style: TextButton.styleFrom(foregroundColor: AppColors.danger),
@@ -298,8 +335,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Erreur lors de la restauration : $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Erreur lors de la restauration : $e')));
       }
     } finally {
       if (mounted) setState(() => _restaurationEnCours = false);
@@ -312,8 +349,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await ExcelService.exporter();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Erreur lors de l\'export Excel : $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Erreur lors de l\'export Excel : $e')));
       }
     } finally {
       if (mounted) setState(() => _exportExcelEnCours = false);
@@ -334,7 +371,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'Tout remplacer : efface toutes les donnees actuelles et les '
             'remplace par le contenu du fichier.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, null), child: const Text('Annuler')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, null),
+              child: const Text('Annuler')),
           TextButton(
             onPressed: () => Navigator.pop(context, 'fusion'),
             child: const Text('Ajouter / mettre a jour'),
@@ -360,7 +399,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               'definitivement effacees et remplacees par celles du fichier '
               'Excel. Cette action est irreversible.'),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annuler')),
+            TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Annuler')),
             TextButton(
               onPressed: () => Navigator.pop(context, true),
               style: TextButton.styleFrom(foregroundColor: AppColors.danger),
@@ -375,7 +416,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!await confirmerDatesFutures(context, chemin) || !mounted) return;
     setState(() => _importExcelEnCours = true);
     try {
-      final rapport = await ExcelService.importer(chemin, remplacementComplet: mode == 'remplacement');
+      final rapport = await ExcelService.importer(chemin,
+          remplacementComplet: mode == 'remplacement');
       await _reprogrammerRappels();
       if (!mounted) return;
       await _afficherRapportImportExcel(rapport);
@@ -388,8 +430,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Erreur lors de l\'import Excel : $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Erreur lors de l\'import Excel : $e')));
       }
     } finally {
       if (mounted) setState(() => _importExcelEnCours = false);
@@ -399,26 +441,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _afficherRapportImportExcel(RapportImportExcel rapport) async {
     final resume = <String>[
       if (rapport.motosCreees > 0) '${rapport.motosCreees} moto(s) creee(s)',
-      if (rapport.motosMisesAJour > 0) '${rapport.motosMisesAJour} moto(s) mise(s) a jour',
-      if (rapport.versementsCrees > 0) '${rapport.versementsCrees} versement(s) cree(s)',
-      if (rapport.versementsMisAJour > 0) '${rapport.versementsMisAJour} versement(s) mis a jour',
-      if (rapport.depensesCreees > 0) '${rapport.depensesCreees} depense(s) creee(s)',
-      if (rapport.depensesMisesAJour > 0) '${rapport.depensesMisesAJour} depense(s) mise(s) a jour',
-      if (rapport.categoriesCreees > 0) '${rapport.categoriesCreees} categorie(s) creee(s)',
-      if (rapport.categoriesMisesAJour > 0) '${rapport.categoriesMisesAJour} categorie(s) mise(s) a jour',
-      if (rapport.entitesCreees > 0) '${rapport.entitesCreees} entite(s) creee(s)',
-      if (rapport.entitesMisesAJour > 0) '${rapport.entitesMisesAJour} entite(s) mise(s) a jour',
-      if (rapport.transactionsCreees > 0) '${rapport.transactionsCreees} transaction(s) creee(s)',
-      if (rapport.transactionsMisesAJour > 0) '${rapport.transactionsMisesAJour} transaction(s) mise(s) a jour',
+      if (rapport.motosMisesAJour > 0)
+        '${rapport.motosMisesAJour} moto(s) mise(s) a jour',
+      if (rapport.versementsCrees > 0)
+        '${rapport.versementsCrees} versement(s) cree(s)',
+      if (rapport.versementsMisAJour > 0)
+        '${rapport.versementsMisAJour} versement(s) mis a jour',
+      if (rapport.depensesCreees > 0)
+        '${rapport.depensesCreees} depense(s) creee(s)',
+      if (rapport.depensesMisesAJour > 0)
+        '${rapport.depensesMisesAJour} depense(s) mise(s) a jour',
+      if (rapport.categoriesCreees > 0)
+        '${rapport.categoriesCreees} categorie(s) creee(s)',
+      if (rapport.categoriesMisesAJour > 0)
+        '${rapport.categoriesMisesAJour} categorie(s) mise(s) a jour',
+      if (rapport.entitesCreees > 0)
+        '${rapport.entitesCreees} entite(s) creee(s)',
+      if (rapport.entitesMisesAJour > 0)
+        '${rapport.entitesMisesAJour} entite(s) mise(s) a jour',
+      if (rapport.transactionsCreees > 0)
+        '${rapport.transactionsCreees} transaction(s) creee(s)',
+      if (rapport.transactionsMisesAJour > 0)
+        '${rapport.transactionsMisesAJour} transaction(s) mise(s) a jour',
       if (rapport.dettesCreees > 0) '${rapport.dettesCreees} dette(s) creee(s)',
-      if (rapport.dettesMisesAJour > 0) '${rapport.dettesMisesAJour} dette(s) mise(s) a jour',
-      if (rapport.remboursementsCrees > 0) '${rapport.remboursementsCrees} remboursement(s) cree(s)',
-      if (rapport.remboursementsMisAJour > 0) '${rapport.remboursementsMisAJour} remboursement(s) mis a jour',
+      if (rapport.dettesMisesAJour > 0)
+        '${rapport.dettesMisesAJour} dette(s) mise(s) a jour',
+      if (rapport.remboursementsCrees > 0)
+        '${rapport.remboursementsCrees} remboursement(s) cree(s)',
+      if (rapport.remboursementsMisAJour > 0)
+        '${rapport.remboursementsMisAJour} remboursement(s) mis a jour',
     ];
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(rapport.erreurs.isEmpty ? 'Import reussi' : 'Import termine avec des erreurs'),
+        title: Text(rapport.erreurs.isEmpty
+            ? 'Import reussi'
+            : 'Import termine avec des erreurs'),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -435,15 +493,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 4),
                 ...rapport.erreurs.take(10).map((e) => Padding(
                       padding: const EdgeInsets.only(bottom: 4),
-                      child: Text('- $e', style: const TextStyle(color: AppColors.danger, fontSize: 12)),
+                      child: Text('- $e',
+                          style: const TextStyle(
+                              color: AppColors.danger, fontSize: 12)),
                     )),
-                if (rapport.erreurs.length > 10) Text('... et ${rapport.erreurs.length - 10} autre(s).'),
+                if (rapport.erreurs.length > 10)
+                  Text('... et ${rapport.erreurs.length - 10} autre(s).'),
               ],
             ],
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK')),
+          TextButton(
+              onPressed: () => Navigator.pop(context), child: const Text('OK')),
         ],
       ),
     );
@@ -480,20 +542,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 ListTile(
                   leading: const Icon(Icons.bar_chart_outlined, size: 20),
-                  title: const Text('Statistiques des versements', style: TextStyle(fontSize: 13)),
-                  subtitle: const Text('Par semaine, mois ou annee', style: TextStyle(fontSize: 10)),
+                  title: const Text('Statistiques des versements',
+                      style: TextStyle(fontSize: 13)),
+                  subtitle: const Text('Par semaine, mois ou annee',
+                      style: TextStyle(fontSize: 10)),
                   trailing: const Icon(Icons.chevron_right, size: 18),
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StatsScreen())),
+                  onTap: () => Navigator.push(context,
+                      MaterialPageRoute(builder: (_) => const StatsScreen())),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.picture_as_pdf_outlined, size: 20),
-                  title: const Text('Rapport general (PDF)', style: TextStyle(fontSize: 13)),
-                  subtitle: const Text('Toutes les motos - versements et depenses', style: TextStyle(fontSize: 10)),
+                  title: const Text('Rapport general (PDF)',
+                      style: TextStyle(fontSize: 13)),
+                  subtitle: const Text(
+                      'Toutes les motos - versements et depenses',
+                      style: TextStyle(fontSize: 10)),
                   trailing: _generationRapportEnCours
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.chevron_right, size: 18),
-                  onTap: _generationRapportEnCours ? null : _genererRapportGeneral,
+                  onTap:
+                      _generationRapportEnCours ? null : _genererRapportGeneral,
                 ),
               ],
             ),
@@ -522,7 +594,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   secondary: const Icon(Icons.pin_outlined, size: 20),
                   title: const Text('Code PIN', style: TextStyle(fontSize: 13)),
                   subtitle: !_pinConfigure
-                      ? const Text('App non protegee - activez pour securiser vos donnees',
+                      ? const Text(
+                          'App non protegee - activez pour securiser vos donnees',
                           style: TextStyle(fontSize: 10))
                       : null,
                   value: _pinConfigure,
@@ -533,18 +606,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ListTile(
                   enabled: _pinConfigure,
                   leading: const Icon(Icons.edit_outlined, size: 20),
-                  title: const Text('Modifier le code PIN', style: TextStyle(fontSize: 13)),
+                  title: const Text('Modifier le code PIN',
+                      style: TextStyle(fontSize: 13)),
                   trailing: const Icon(Icons.chevron_right, size: 18),
                   onTap: _pinConfigure ? _changerPin : null,
                 ),
                 const Divider(height: 1),
                 SwitchListTile(
                   secondary: const Icon(Icons.fingerprint, size: 20),
-                  title: const Text('Empreinte / Face ID', style: TextStyle(fontSize: 13)),
+                  title: const Text('Empreinte / Face ID',
+                      style: TextStyle(fontSize: 13)),
                   subtitle: !_pinConfigure
-                      ? const Text('Necessite le code PIN', style: TextStyle(fontSize: 10))
+                      ? const Text('Necessite le code PIN',
+                          style: TextStyle(fontSize: 10))
                       : !_biometrieDisponible
-                          ? const Text('Non disponible sur cet appareil', style: TextStyle(fontSize: 10))
+                          ? const Text('Non disponible sur cet appareil',
+                              style: TextStyle(fontSize: 10))
                           : null,
                   value: p.biometrieActive,
                   activeColor: AppColors.accentLime,
@@ -559,6 +636,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 20),
+          _sectionTitre('Compte cloud'),
+          _carteReglage(
+            titre: 'Compte et synchronisation',
+            valeur: 'Serveur personnel',
+            icone: Icons.cloud_sync_outlined,
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SyncScreen()),
+            ),
+          ),
+          const SizedBox(height: 20),
           _sectionTitre('Sauvegarde et restauration'),
           Container(
             decoration: BoxDecoration(
@@ -570,23 +658,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 ListTile(
                   leading: const Icon(Icons.backup_outlined, size: 20),
-                  title: const Text('Exporter mes donnees', style: TextStyle(fontSize: 13)),
+                  title: const Text('Exporter mes donnees',
+                      style: TextStyle(fontSize: 13)),
                   subtitle: const Text(
                       'Sauvegarde complete : motos, versements, depenses, categories et dettes',
                       style: TextStyle(fontSize: 10)),
                   trailing: _sauvegardeEnCours
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.chevron_right, size: 18),
                   onTap: _sauvegardeEnCours ? null : _exporterSauvegarde,
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.restore_outlined, size: 20),
-                  title: const Text('Restaurer une sauvegarde', style: TextStyle(fontSize: 13)),
+                  title: const Text('Restaurer une sauvegarde',
+                      style: TextStyle(fontSize: 13)),
                   subtitle: const Text('Remplace toutes les donnees actuelles',
                       style: TextStyle(fontSize: 10)),
                   trailing: _restaurationEnCours
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.chevron_right, size: 18),
                   onTap: _restaurationEnCours ? null : _restaurerSauvegarde,
                 ),
@@ -605,23 +701,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 ListTile(
                   leading: const Icon(Icons.table_chart_outlined, size: 20),
-                  title: const Text('Exporter en Excel', style: TextStyle(fontSize: 13)),
+                  title: const Text('Exporter en Excel',
+                      style: TextStyle(fontSize: 13)),
                   subtitle: const Text(
                       'Fichier .xlsx lisible et modifiable - motos, categories et dettes incluses',
                       style: TextStyle(fontSize: 10)),
                   trailing: _exportExcelEnCours
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.chevron_right, size: 18),
                   onTap: _exportExcelEnCours ? null : _exporterExcel,
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.upload_file_outlined, size: 20),
-                  title: const Text('Importer depuis Excel', style: TextStyle(fontSize: 13)),
-                  subtitle: const Text('Ajouter/mettre a jour, ou tout remplacer',
+                  title: const Text('Importer depuis Excel',
+                      style: TextStyle(fontSize: 13)),
+                  subtitle: const Text(
+                      'Ajouter/mettre a jour, ou tout remplacer',
                       style: TextStyle(fontSize: 10)),
                   trailing: _importExcelEnCours
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.chevron_right, size: 18),
                   onTap: _importExcelEnCours ? null : _importerExcel,
                 ),
@@ -635,17 +740,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
             valeur: 'Motos',
             icone: Icons.category_outlined,
             onTap: () async {
-              await Navigator.push(context, MaterialPageRoute(builder: (_) => const CategoriesScreen()));
+              await Navigator.push(context,
+                  MaterialPageRoute(builder: (_) => const CategoriesScreen()));
               _charger();
             },
           ),
           const SizedBox(height: 10),
           _carteReglage(
             titre: 'Dettes',
-            valeur: formaterTotauxParDevise(_totauxDettes, _parametres?.deviseSymbole ?? ''),
+            valeur: formaterTotauxParDevise(
+                _totauxDettes, _parametres?.deviseSymbole ?? ''),
             icone: Icons.request_page_outlined,
             onTap: () async {
-              await Navigator.push(context, MaterialPageRoute(builder: (_) => const DettesScreen()));
+              await Navigator.push(context,
+                  MaterialPageRoute(builder: (_) => const DettesScreen()));
               _charger();
             },
           ),
@@ -653,7 +761,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _sectionTitre('A propos'),
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 4),
-            child: Text('Douka Moto - v1.0.0\nDonnees stockees localement sur cet appareil.',
+            child: Text(
+                'Douka Moto - v1.0.0\nDonnees stockees localement sur cet appareil.',
                 style: TextStyle(color: AppColors.texteGris, fontSize: 11)),
           ),
         ],
@@ -664,7 +773,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _sectionTitre(String texte) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8, left: 2),
-      child: Text(texte, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.texteGris)),
+      child: Text(texte,
+          style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: AppColors.texteGris)),
     );
   }
 
@@ -686,7 +799,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(valeur, style: TextStyle(color: AppColors.texteGris, fontSize: 12)),
+            Text(valeur,
+                style: TextStyle(color: AppColors.texteGris, fontSize: 12)),
             const SizedBox(width: 4),
             const Icon(Icons.chevron_right, size: 18),
           ],

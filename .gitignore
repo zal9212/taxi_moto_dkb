@@ -12,6 +12,13 @@
 .svn/
 migrate_working_dir/
 
+# Python backend
+server/.venv/
+server/.env
+server/__pycache__/
+server/**/__pycache__/
+server/.pytest_cache/
+
 # IntelliJ related
 *.iml
 *.ipr
