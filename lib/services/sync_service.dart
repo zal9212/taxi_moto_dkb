@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -22,19 +23,50 @@ class SyncService {
   static Future<void>? _synchronisationEnCours;
 
   static Future<void> enregistrerServeur(String url) async {
-    final clean = url.trim();
+    var clean = url.trim();
     if (clean.isEmpty) throw ArgumentError('URL du serveur obligatoire');
+    if (!clean.contains('://')) clean = 'https://$clean';
     final uri = Uri.tryParse(clean);
     final localhost = uri?.host == 'localhost' || uri?.host == '127.0.0.1';
     if (uri == null ||
         !uri.hasAuthority ||
-        (uri.scheme != 'https' && !localhost)) {
-      throw ArgumentError('Le serveur doit utiliser HTTPS');
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        (uri.scheme != 'https' && !(uri.scheme == 'http' && localhost))) {
+      throw ArgumentError(
+          'Saisissez un domaine valide, par exemple https://taxi.doukatech.com');
     }
-    await _storage.write(
-        key: _urlKey,
-        value:
-            clean.endsWith('/') ? clean.substring(0, clean.length - 1) : clean);
+    final baseUrl =
+        clean.endsWith('/') ? clean.substring(0, clean.length - 1) : clean;
+    late final http.Response response;
+    try {
+      response = await http
+          .get(Uri.parse('$baseUrl/health'))
+          .timeout(const Duration(seconds: 8));
+    } on SocketException {
+      throw Exception('Serveur inaccessible. Verifiez le domaine et Internet.');
+    } on TimeoutException {
+      throw Exception('Le serveur ne repond pas (delai depasse).');
+    } on http.ClientException {
+      throw Exception('Impossible de joindre le serveur configure.');
+    }
+    if (response.statusCode != 200) {
+      throw Exception(
+          'Le serveur a repondu avec le code ${response.statusCode}.');
+    }
+    dynamic health;
+    try {
+      health = jsonDecode(utf8.decode(response.bodyBytes));
+    } on FormatException {
+      throw Exception('La reponse /health du serveur est invalide.');
+    }
+    if (health is! Map<String, dynamic> || health['status'] != 'ok') {
+      throw Exception(
+          'Cette adresse ne correspond pas a l’API de synchronisation.');
+    }
+    await _storage.write(key: _urlKey, value: baseUrl);
   }
 
   static Future<String?> obtenirServeur() => _storage.read(key: _urlKey);

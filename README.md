@@ -145,9 +145,10 @@ SQLite local (fichier créé automatiquement au premier lancement), 5 tables :
 `motos`, `versements`, `depenses`, `categories_depenses`, `parametres`.
 Le détail du schéma est commenté dans `database_service.dart`.
 
-Les données sont conservées dans SQLite sur le téléphone pour garder
-l'application utilisable hors ligne. Après la première connexion au compte
-personnel hébergé sur le serveur, les modifications SQLite sont sauvegardées
-automatiquement et les autres téléphones récupèrent le dernier snapshot.
+Une première connexion au compte hébergé sur le serveur est obligatoire avant
+d'accéder aux fonctionnalités. Ensuite, les données restent conservées dans
+SQLite sur le téléphone et l'application fonctionne hors ligne. Les
+modifications sont sauvegardées automatiquement quand la synchronisation est
+disponible et les autres téléphones récupèrent le dernier snapshot.
 Le déverrouillage quotidien reste local (PIN/biométrie) ; il ne demande pas
 une nouvelle authentification au serveur.

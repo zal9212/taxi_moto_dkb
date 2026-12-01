@@ -643,7 +643,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             icone: Icons.cloud_sync_outlined,
             onTap: () => Navigator.push(
               context,
-              MaterialPageRoute(builder: (_) => const SyncScreen()),
+              MaterialPageRoute(
+                builder: (_) => SyncScreen(
+                  requireServerLogin: true,
+                  onConnected: () => Navigator.of(context).pop(),
+                ),
+              ),
             ),
           ),
           const SizedBox(height: 20),

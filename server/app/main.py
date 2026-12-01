@@ -2,7 +2,7 @@ import hashlib
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile, status
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from jose import JWTError, jwt
 from passlib.hash import argon2
@@ -304,24 +304,30 @@ def create_access_token(account_id: int, session_id: str) -> str:
 @app.post("/auth/login", response_model=TokenResponse)
 async def login(
     request: LoginRequest,
-    http_request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> TokenResponse:
     phone = request.phone_number.strip()
     if not phone.startswith("+") or not phone[1:].isdigit() or len(phone) < 9 or len(phone) > 16:
         raise HTTPException(status_code=400, detail="Enter a valid international phone number")
-    client_ip = http_request.client.host if http_request.client else "unknown"
-    rate_key = hashlib.sha256(f"{phone}:{client_ip}".encode()).hexdigest()
+    rate_key = hashlib.sha256(phone.encode()).hexdigest()
     attempts_key = f"login_attempts:{rate_key}"
-    attempts = int(await redis_client.get(attempts_key) or 0)
-    if attempts >= 5:
+    attempts = await redis_client.eval(
+        """
+        local attempts = redis.call('INCR', KEYS[1])
+        if attempts == 1 then
+            redis.call('EXPIRE', KEYS[1], ARGV[1])
+        end
+        return attempts
+        """,
+        1,
+        attempts_key,
+        900,
+    )
+    if attempts > 5:
         raise HTTPException(status_code=429, detail="Too many attempts. Try again in 15 minutes.")
 
     account = await db.scalar(select(Account).where(Account.phone_number == phone))
     if account is None or not argon2.verify(request.pin, account.password_hash):
-        attempts = await redis_client.incr(attempts_key)
-        if attempts == 1:
-            await redis_client.expire(attempts_key, 900)
         raise HTTPException(status_code=401, detail="Invalid phone number or PIN")
     await redis_client.delete(attempts_key)
     try:

@@ -4,7 +4,14 @@ import '../core/theme.dart';
 import '../services/sync_service.dart';
 
 class SyncScreen extends StatefulWidget {
-  const SyncScreen({super.key});
+  const SyncScreen({
+    super.key,
+    this.requireServerLogin = false,
+    this.onConnected,
+  });
+
+  final bool requireServerLogin;
+  final VoidCallback? onConnected;
 
   @override
   State<SyncScreen> createState() => _SyncScreenState();
@@ -71,11 +78,32 @@ class _SyncScreenState extends State<SyncScreen> {
       await SyncService.enregistrerServeur(_server.text);
       await SyncService.login(_phoneNumber.text, _pin.text, _deviceName.text);
       _phoneDuCompte.text = _phoneNumber.text.trim();
-      final restored = await SyncService.telechargerSnapshotSiDisponible();
-      if (!restored) await SyncService.envoyerSnapshot(force: true);
-      _appareils = await SyncService.appareilsConnectes();
       _connecte = true;
       _erreurChargement = null;
+      String? erreurSynchronisation;
+      try {
+        final restored = await SyncService.telechargerSnapshotSiDisponible();
+        if (!restored) await SyncService.envoyerSnapshot(force: true);
+      } catch (error) {
+        erreurSynchronisation = '$error';
+      }
+      try {
+        _appareils = await SyncService.appareilsConnectes();
+      } catch (error) {
+        _erreurChargement = '$error';
+      }
+      if (erreurSynchronisation != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                'Connexion au compte reussie, synchronisation en attente : $erreurSynchronisation'),
+          ),
+        );
+      }
+      if (widget.requireServerLogin) {
+        widget.onConnected?.call();
+        return;
+      }
       if (mounted) setState(() {});
     });
   }
@@ -178,9 +206,11 @@ class _SyncScreenState extends State<SyncScreen> {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Compte et synchronisation')),
-      body: ListView(
+    return PopScope(
+      canPop: !widget.requireServerLogin || _connecte,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Compte et synchronisation')),
+        body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
           const Icon(Icons.cloud_sync_outlined,
@@ -290,6 +320,7 @@ class _SyncScreenState extends State<SyncScreen> {
             ),
           ],
         ],
+        ),
       ),
     );
   }

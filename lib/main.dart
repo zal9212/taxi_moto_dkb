@@ -10,6 +10,7 @@ import 'services/database_service.dart';
 import 'services/notification_service.dart';
 import 'services/sync_service.dart';
 import 'screens/lock_screen.dart';
+import 'screens/sync_screen.dart';
 
 /// Cle globale de navigation : permet de reverrouiller l'app depuis
 /// [_MotoTaxiAppState.didChangeAppLifecycleState], en dehors du contexte
@@ -114,7 +115,49 @@ class _MotoTaxiAppState extends State<MotoTaxiApp> with WidgetsBindingObserver {
       title: 'Douka Moto',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
-      home: const LockScreen(),
+      home: _ServerAccessGate(
+        lockScreen: const LockScreen(),
+      ),
+    );
+  }
+}
+
+class _ServerAccessGate extends StatefulWidget {
+  const _ServerAccessGate({required this.lockScreen});
+
+  final Widget lockScreen;
+
+  @override
+  State<_ServerAccessGate> createState() => _ServerAccessGateState();
+}
+
+class _ServerAccessGateState extends State<_ServerAccessGate> {
+  late Future<bool> _sessionCheck;
+  bool? _sessionAutorisee;
+
+  @override
+  void initState() {
+    super.initState();
+    _sessionCheck = SyncService.estConnecte();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<bool>(
+      future: _sessionCheck,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        final autorisee = _sessionAutorisee ?? snapshot.data ?? false;
+        if (autorisee) return widget.lockScreen;
+        return SyncScreen(
+          requireServerLogin: true,
+          onConnected: () => setState(() => _sessionAutorisee = true),
+        );
+      },
     );
   }
 }

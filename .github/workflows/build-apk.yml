@@ -11,16 +11,10 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    # Le secret est remonte en variable d'environnement de JOB (et non de
-    # step) car le contexte "secrets" n'est pas autorise directement dans un
-    # "if:" d'etape — seul le contexte "env" au niveau job l'est. Voir le
-    # "if:" de l'etape "Configurer la signature release" plus bas.
-    env:
-      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: '3.41.9'
           channel: stable
@@ -35,19 +29,23 @@ jobs:
       # l'ancienne version (donc a perdre les donnees). Voir android/app/
       # build.gradle.kts pour la logique de repli si ces secrets sont absents.
       - name: Configurer la signature release
-        if: ${{ env.KEYSTORE_BASE64 != '' }}
         env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
         run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > android/app/upload-keystore.jks
-          cat > android/key.properties <<EOF
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > android/app/upload-keystore.jks
+            cat > android/key.properties <<EOF
           storePassword=$STORE_PASSWORD
           keyPassword=$KEY_PASSWORD
           keyAlias=$KEY_ALIAS
           storeFile=upload-keystore.jks
           EOF
+          else
+            echo "Signing secrets are not configured; using the Gradle fallback."
+          fi
 
       # --build-number ecrase le numero apres le "+" de pubspec.yaml (versionCode
       # Android) par le numero de run GitHub Actions, qui augmente tout seul a
@@ -57,7 +55,7 @@ jobs:
       # vraie nouvelle version.
       - run: flutter build apk --release --build-number=${{ github.run_number }}
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: moto-taxi-douka-apk
           path: build/app/outputs/flutter-apk/app-release.apk
